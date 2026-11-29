@@ -43,6 +43,10 @@ export const fieldSchema = z.object({
   // with one of the notTypes words is not taken (a QC lab "Analytical balance" is not a dispensing balance).
   types: z.array(z.string().regex(/^[a-z][a-z ]*$/)).optional(),
   notTypes: z.array(z.string().regex(/^[a-z][a-z ]*$/)).optional(),
+  // machine, a balance (end-to-end run 30 Nov 2026): the largest capacity it may have, in kg, read from its name in
+  // master data (picks.ts balanceCapacity): single dosage units weighed in mg are not weighed on a big balance (a
+  // "Platform balance 300 kg" was offered and taken). A balance whose name gives no capacity is still taken.
+  maxCapacityKg: z.number().positive().optional(),
   // machine (fix round 21 Nov 2026, A8): a capability the machine must have, named in master data's type or name (any
   // of these words, without case): a bilayer tablet press is "Rotary tablet press 45 station (bilayer)".
   capability: z.array(z.string().regex(/^[a-z][a-z -]*$/)).optional(),

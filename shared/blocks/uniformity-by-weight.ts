@@ -11,7 +11,7 @@ export const uniformityByWeight: Block = {
   id: 'uniformity-by-weight', version: 1, name: 'Uniformity by weight variation', checker: true,
   instruction: 'Weigh 10 tablets one by one and record each weight. Send a composite sample of the tablets to QC for the assay and pick its result from QLIMS once QC has approved it (typed from the QC report only while QLIMS cannot be reached).',
   fields: [
-    { name: 'balance', label: 'Balance', kind: 'machine', types: ['balance'], notTypes: ['analytical', 'micro'] },
+    { name: 'balance', label: 'Balance', kind: 'machine', types: ['balance'], notTypes: ['analytical', 'micro', 'platform'], maxCapacityKg: 1 },
     { name: 'weights', label: 'Weights of 10 tablets', kind: 'number', unit: 'mg', count: 10 },
     { name: 'assay', label: 'Assay (% of label claim, QC report)', kind: 'number', unit: '%', qc: 'in_process' },
   ],

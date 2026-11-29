@@ -139,3 +139,22 @@ describe('pre-demo sweep: the packing line picker follows the pack type', () => 
     expect(packLineRefusal(f, m('CT-01', 'Cartoner'), 'blister')).toBeNull();
   });
 });
+
+describe('a balance for single tablets weighed in mg (end-to-end run 30 Nov 2026)', () => {
+  it('uniformity by weight takes a balance of at most 1 kg by its name, or one whose name gives no capacity; never a platform balance', () => {
+    const stage = { key: 's', name: 'S', roomTypes: [], machineTypes: [], steps: [] } as never;
+    const f = findBlock({ id: 'uniformity-by-weight', version: 1 })!.fields.find((x) => x.name === 'balance')!;
+    // The demo's balances of the dispensing and IPC rooms (master data names and types).
+    const demo = [['IN-BAL-03', 'Platform balance 300 kg', 'Balance'], ['IN-BAL-04', 'Precision balance 6 kg', 'Balance'],
+      ['IN-BAL-07', 'Dispensing balance (readability 0.001 g) 620 g', 'Balance'], ['INC-BAL-01', 'IPC balance (capsule weight, room 1)', 'IPC balance'],
+      ['INA-BAL-01', 'Platform balance 1000 kg (API packing)', 'Platform balance'], ['BAL-201-02', 'Dispensing balance 3 kg, 0.01 g (sterile dispensing booth)', 'Balance']]
+      .map(([code, name, type]) => ({ code: code!, name, type, room: null }));
+    expect(demo.filter((m) => !machineRefusal(stage, f, m, [])).map((m) => m.code)).toEqual(['IN-BAL-07', 'INC-BAL-01']);
+    expect(machineRefusal(stage, f, demo[0]!, [])).toBe('IN-BAL-03 weighs up to 300 kg: this step weighs single tablets in mg, on a balance of at most 1 kg (a precision or IPC balance)');
+    expect(machineRefusal(stage, f, demo[4]!, [])).toBe('INA-BAL-01 is not a balance (master data: Platform balance)');
+    expect(balanceCapacity(demo[2]!)).toBeCloseTo(0.62);
+    // The weighing step keeps every balance of its kind: a batch quantity is weighed on a big one.
+    const weigh = findBlock({ id: 'weigh', version: 1 })!.fields.find((x) => x.name === 'balance')!;
+    expect(machineRefusal(stage, weigh, demo[0]!, [])).toBeNull();
+  });
+});

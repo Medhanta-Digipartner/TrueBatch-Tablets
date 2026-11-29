@@ -78,6 +78,12 @@ export function machineRefusal(stage: Stage, f: BlockField, m: PickMachine, room
   const type = (m.type ?? '').toLowerCase();
   if (!type && f.types?.length) return `${m.code} has no type in master data, so it is not offered as a ${f.label.toLowerCase()}`;
   if (!fitsType(f, m)) return `${m.code} is not a ${f.label.toLowerCase()} (master data: ${m.type ?? 'no type'})`;
+  // End-to-end run 30 Nov 2026: a field that weighs single dosage units in mg takes a balance of at most its
+  // maxCapacityKg by its name (a balance whose name gives no capacity is taken).
+  if (balance && f.maxCapacityKg !== undefined) {
+    const cap = balanceCapacity(m);
+    if (cap !== null && cap > f.maxCapacityKg) return `${m.code} weighs up to ${cap >= 1 ? `${+cap.toFixed(3)} kg` : `${+(cap * 1000).toFixed(3)} g`}: this step weighs single tablets in mg, on a balance of at most ${f.maxCapacityKg} kg (a precision or IPC balance)`;
+  }
   if (f.capability?.length && !f.capability.some((w) => `${m.type ?? ''} ${m.name ?? ''}`.toLowerCase().includes(w))) {
     return `${m.code} is not a ${f.capability[0]} machine (master data: ${[m.type, m.name].filter(Boolean).join(', ') || 'no type'})`;
   }
