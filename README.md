@@ -24,7 +24,10 @@ name and master version, 0008), `equipment_use_v1`, `deviation_note_v1` (`db/mig
 unit; a machine or room is in use by its batch until the last stage of the batch that names it (or may run in its room) closes, a balance is never in use by a batch, and both views name the step in words
 (`step_name`, 0010 and 0011). `lab_request_v1` (0019, its status 0020, its test codes 0021) lists the in-process lab requests a step opens when it starts
 (blend and content uniformity), for Medhanta LIMS; the step then picks LIMS's approved in-process results of its own
-request (`docs/design.md` "LIMS in-process tests"). `reading_v1` (0023, round 46) gives every recorded number of a step signed
+request (`docs/design.md` "LIMS in-process tests").
+`batch_requirement_v1` (0039) lists what each weighing step must dispense (the engine's target and tolerance) for MMS,
+which dispenses on its balances; the weighing step then takes MMS's weighings (`dispense_v1`), not typed (`docs/design.md`
+"Dispensing in MMS"). `reading_v1` (0023, round 46) gives every recorded number of a step signed
 done (process parameters and in-process checks, one row per reading) with the master's limits, for Operations'
 continued process verification (`docs/design.md` "Readings for CPV"). `master_lab_field_v1` (0029) lists the in-process lab tests of each master version
 that is not retired, with the codes its batches' lab requests will name, so LIMS can write its in-process
