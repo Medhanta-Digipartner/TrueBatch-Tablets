@@ -44,7 +44,7 @@ export function valueText(v: Value | undefined, stockUnit?: string): string {
 const issuedTablets = (v: Value | undefined) => (v && typeof v === 'object' && !Array.isArray(v) && 'value' in v && /^\d+$/.test(String(v.value))
   ? `${Number(v.value).toLocaleString('en-IN')} ${v.unit}` : valueText(v));
 /** The value at the end of a worked line ("… = 10.152 kg"). */
-const endOf = (r: Stored) => (r.ok ? (/=\s*([^=;]+)$/.exec(r.shown)?.[1]?.trim() ?? `${r.value} ${r.unit}`) : '');
+const endOf = (r: Stored) => (r.ok ? (typeof r.toWeigh === 'string' ? `${r.toWeigh} ${r.unit}` : /=\s*([^=;]+)$/.exec(r.shown)?.[1]?.trim() ?? `${r.value} ${r.unit}`) : '');
 // A formula line's role and place in words, never their keys (owner, 17 Nov 2026).
 const ROLE: Record<string, string> = { api: 'API', excipient: 'Excipient', solvent: 'Solvent' };
 const PLACE: Record<string, string> = { intragranular: 'intragranular', extragranular: 'extragranular', binder: 'binder solution', coating: 'coating' };
