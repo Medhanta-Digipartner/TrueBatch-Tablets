@@ -106,6 +106,15 @@ describe('A8 pickers: a bilayer press and a balance for the quantity weighed (fi
       { code: 'IN-BAL-05', type: 'Balance', name: 'IPC balance (tablet weight)' }];
     expect(balanceCapacity(bal[0]!)).toBe(300);
     expect(balanceCapacity({ code: 'x', name: 'Analytical balance 220 g' })).toBeCloseTo(0.22);
+    // End-to-end run 29 Nov 2026: the readability in a name is never the capacity (the names of the demo master data).
+    expect(balanceCapacity({ code: 'BAL-201-02', name: 'Dispensing balance 3 kg, 0.01 g (sterile dispensing booth)' })).toBe(3);
+    expect(balanceCapacity({ code: 'IN-BAL-07', name: 'Dispensing balance (readability 0.001 g) 620 g' })).toBeCloseTo(0.62);
+    expect(balanceCapacity({ code: 'BAL-201-01', name: 'Dispensing balance 32 kg (sterile dispensing booth)' })).toBe(32);
+    expect(balanceCapacity({ code: 'INQ-MIB-01', name: 'Micro balance 6 g' })).toBeCloseTo(0.006);
+    expect(balanceCapacity({ code: 'x', name: 'Balance, readability 0.01 g' })).toBeNull();
+    expect(machineRefusal(stage, f, { code: 'BAL-201-02', type: 'Balance', name: 'Dispensing balance 3 kg, 0.01 g (sterile dispensing booth)' }, [], [], { value: '0.265', unit: 'kg' })).toBeNull();
+    expect(machineRefusal(stage, f, { code: 'BAL-201-02', type: 'Balance', name: 'Dispensing balance 3 kg, 0.01 g (sterile dispensing booth)' }, [], [], { value: '3.5', unit: 'kg' }))
+      .toBe('BAL-201-02 weighs at most 3 kg: 3.5 kg is too much for it');
     const offered = (value: string, unit: string) => bal.filter((m) => !machineRefusal(stage, f, m, [], [], { value, unit })).map((m) => m.code);
     expect(offered('0.04', 'kg')).toEqual(['IN-BAL-04', 'IN-BAL-05']);
     expect(offered('12.000', 'kg')).toEqual(['IN-BAL-03', 'IN-BAL-05']);
