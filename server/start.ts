@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { buildApp } from './app.js';
-import { loadConfig } from './config.js';
+import { linkUrls, loadConfig } from './config.js';
 import { connect } from './db.js';
 import { oidcSignOn } from './signon.js';
 import { sqlMaster } from './master.js';
@@ -8,6 +8,7 @@ import { scheduleLate } from './late.js';
 import { links } from './links.js';
 import { isDemo } from './demo.js';
 import type { Product } from './product.js';
+import { PROVIDERS, type Provider } from '../shared/engine/links.js';
 
 /** Starts one product's server (server/index.ts for TrueBatch Tablets, packing/server/index.ts for packing). */
 export async function start(product: Product, webRoot?: string) {
@@ -20,9 +21,8 @@ export async function start(product: Product, webRoot?: string) {
   const md = connect(config.MASTER_DATA_DATABASE_URL);
   // The optional links: a connection only for a provider whose link is on.
   const linked = (url?: string) => (url ? connect(url, { link: true }) : null);
-  const providers = { deviations: linked(config.DEVIATIONS_DATABASE_URL), qms: linked(config.ASSURE_DATABASE_URL),
-    logbook: linked(config.LOGBOOK_DATABASE_URL), mms: linked(config.MMS_DATABASE_URL), truebatch: linked(config.TRUEBATCH_LINK_URL),
-    recruitment: linked(config.RECRUITMENT_DATABASE_URL), lims: linked(config.LIMS_DATABASE_URL), operations: linked(config.OPS_DATABASE_URL) };
+  const urls = linkUrls(config);
+  const providers = Object.fromEntries(PROVIDERS.map((p) => [p, linked(urls[p])])) as Record<Provider, ReturnType<typeof linked>>;
   const app = await buildApp({ sql, signOn, proofKey, master: sqlMaster(md), links: links(providers), logger: true, cookieSecure: config.COOKIE_SECURE,
     batchPrefix: config.BATCH_PREFIX, product, webRoot, demo: isDemo() });
 

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { TABLETS, type Product } from './product.js';
+import type { Provider } from '../shared/engine/links.js';
 
 const optionalUrl = z.preprocess((v) => (v === '' ? undefined : v), z.string().url().optional());
 const schema = z.object({
@@ -12,7 +13,9 @@ const schema = z.object({
   MASTER_DATA_DATABASE_URL: z.string().url(),
   // The optional links (PL-08), written by apply only while each link is on; unset, people go on by hand.
   DEVIATIONS_DATABASE_URL: optionalUrl,
-  ASSURE_DATABASE_URL: optionalUrl,
+  // The env names are the platform's, keyed on the provider's product code (qms), never on a display name (ASSURE):
+  // fix 30 Nov 2026, the screen-name round of 22 Nov had renamed this one and left the QMS link off.
+  QMS_DATABASE_URL: optionalUrl,
   LOGBOOK_DATABASE_URL: optionalUrl,
   MMS_DATABASE_URL: optionalUrl,
   // Recruitment's training_v1: only trained people sign a step that names a training (owner, 17 Nov 2026).
@@ -45,5 +48,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, product: Produc
   // TRUEBATCH_PACKING_DATABASE_URL), its sign-on client after the product, and each link after its provider.
   const own = env[`${product.id.toUpperCase()}_DATABASE_URL`];
   return schema.parse({ ...env, DATABASE_URL: env.DATABASE_URL ?? own, OIDC_CLIENT_ID: env.OIDC_CLIENT_ID ?? product.id, BATCH_PREFIX: env.BATCH_PREFIX ?? product.batchPrefix,
-    TRUEBATCH_LINK_URL: product.id === TABLETS.id ? undefined : env.TRUEBATCH_DATABASE_URL });
+    TRUEBATCH_LINK_URL: product.id === TABLETS.id ? undefined : env.TRUEBATCH_DATABASE_URL,
+    // ASSURE_DATABASE_URL is accepted too (read by builds of 22-30 Nov); the platform's QMS_DATABASE_URL wins.
+    QMS_DATABASE_URL: env.QMS_DATABASE_URL || env.ASSURE_DATABASE_URL });
 }
+
+/** Each optional link's database URL from the config (start.ts connects only the set ones); unset = link off. */
+export const linkUrls = (c: Config): Record<Provider, string | undefined> => ({
+  deviations: c.DEVIATIONS_DATABASE_URL, qms: c.QMS_DATABASE_URL, logbook: c.LOGBOOK_DATABASE_URL, mms: c.MMS_DATABASE_URL,
+  truebatch: c.TRUEBATCH_LINK_URL, recruitment: c.RECRUITMENT_DATABASE_URL, lims: c.LIMS_DATABASE_URL, operations: c.OPS_DATABASE_URL,
+});
