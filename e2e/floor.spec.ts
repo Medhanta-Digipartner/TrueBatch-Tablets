@@ -69,6 +69,16 @@ test('TB-14 floor journey: start, a value out of limits needs a deviation note, 
   await op.getByLabel('Deviation number (if one was raised)').fill('DEV-26-001');
   await op.getByRole('button', { name: 'Add the note' }).click();
   await expect(op.getByRole('region', { name: 'History' })).toContainText('Deviation note DEV-26-001');
+  // Fix 30 Nov 2026: a reading out of limits is not typed over without a reason; the history keeps each value.
+  await op.getByLabel('Reading').fill('6.9');
+  await op.getByLabel('Reading').press('Enter');
+  const why = op.getByRole('dialog', { name: 'Change a value out of limits' });
+  await expect(why).toContainText('needs a reason');
+  await why.getByRole('button', { name: 'Cancel' }).click();
+  await expect(op.locator('.fl-field', { hasText: 'Reading' }).getByRole('alert')).toContainText('Not changed');
+  await op.getByLabel('Reading').fill('7.5');
+  await op.getByLabel('Reading').press('Enter');
+  await expect(op.getByRole('region', { name: 'History' })).toContainText('Recorded Reading 7.5');
   await op.getByRole('button', { name: 'Done', exact: true }).click();
   await sign(op);
   await expect(op.locator('.step-title')).toContainText('Waiting for check');
