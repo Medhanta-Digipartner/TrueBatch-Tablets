@@ -618,7 +618,9 @@ export function batchRoutes(app: FastifyInstance, sql: Sql) {
         // Approval will refuse a version with errors; until that workflow exists, issuing checks it too.
         // A version approved before its stages had to name their rooms (TB-11) still issues: its stages allow any room.
         // So does one approved before it had to name its dispensing rooms: its balances are those of the Dispensing area.
-        const errors = masterChecks(v.doc).filter((p) => blocking(p) && !(p.rule === 'TB-11' && (p.path.endsWith('.roomTypes') || p.path === 'header.dispensingRooms')));
+        // So does a packing version approved before an unprinted material had to be counted back (loop round 2): its issue stays all used.
+        const errors = masterChecks(v.doc).filter((p) => blocking(p) && !(p.rule === 'TB-11' && (p.path.endsWith('.roomTypes') || p.path === 'header.dispensingRooms'))
+          && !(p.rule === 'TB-P6' && p.message.includes('has no count-back step')));
         if (errors.length) throw new StepError(409, 'master_has_errors', errors.map((p) => `${p.path}: ${p.message}`));
         // B1: the expiry of a packing batch is worked out from master data's shelf life; a master made before master
         // data's value changed is not packed with the old one.

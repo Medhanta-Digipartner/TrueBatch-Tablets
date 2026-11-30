@@ -24,8 +24,8 @@ const done = (v: StepView) => v.events.some((e) => e.kind === 'done');
 /**
  * The quantity a step takes from its lot: the net weight of a weighing (when worked out), a device assembly's components
  * used (issued less returned), or the quantity of a packing
- * material issued less what its reconciliation returned to stores uncoded, once that reconciliation is signed done
- * (destroyed and batch-coded material is used, not returned). `steps`: the batch's steps, for the reconciliation.
+ * material issued less what its reconciliation returned to stores uncoded (or, not printed, what was counted back),
+ * once that step is signed done (destroyed and batch-coded material is used, not returned). `steps`: the batch's steps, for the reconciliation.
  */
 export function usedQuantity(doc: MasterDoc, st: Step, values: Record<string, Value>, results: Record<string, Stored>, steps: readonly StepView[]): Q | null {
   if (NET_USE.includes(st.block.id)) {
@@ -37,7 +37,8 @@ export function usedQuantity(doc: MasterDoc, st: Step, values: Record<string, Va
   if (!isQ(issued)) return null;
   const rec = steps.find((v) => {
     const r = doc.stages[v.key.stage]?.steps[v.key.step];
-    return r?.block.id === 'printed-reconciliation' && material(r) === material(st) && done(v);
+    // Loop round 2 (1 Dec 2026): a material that is not printed is counted back in its own step (pack-material-return).
+    return (r?.block.id === 'printed-reconciliation' || r?.block.id === 'pack-material-return') && material(r) === material(st) && done(v);
   });
   const returned = rec?.values.returned;
   return isQ(returned) && returned.unit === issued.unit ? { value: new Dec(issued.value).minus(returned.value).toString(), unit: issued.unit } : issued;
