@@ -8,10 +8,10 @@ import { clearOfActionBar, justAboveActionBar, logIn } from './helpers.js';
 // The floor screens, one stage of a small fixture master: a pH check (second-person check) and the stage yield.
 
 /** Writes the fixture master through the API, makes it effective (the database owner does it, as in the server tests) and issues a batch on the master records screen (TB-03). */
-async function issueBatch(page: Page, step: object = {}): Promise<{ id: number; batchNo: string }> {
+async function issueBatch(page: Page, step: object = {}, stage: object = {}): Promise<{ id: number; batchNo: string }> {
   await logIn(page, 'iss1');
   const doc = small([{ name: 'Blending', steps: [{ checker: true, ...step },
-    { block: { id: 'stage-yield', version: 1 }, checker: true, settings: { theoretical: '0.100 kg', yieldLimit: { low: '97.0', high: '100.5', unit: '%' } } }] }]);
+    { block: { id: 'stage-yield', version: 1 }, checker: true, settings: { theoretical: '0.100 kg', yieldLimit: { low: '97.0', high: '100.5', unit: '%' } } }], ...stage }]);
   const m = await page.request.post('/api/masters', { data: { doc } });
   expect(m.ok()).toBe(true);
   const { id } = (await m.json()) as { id: number };
@@ -218,4 +218,43 @@ test('a QA hold step: QA releases it on the step screen, then the next step open
   await op.reload();
   await expect(op.locator('.step-row').nth(1)).not.toContainText('Waits for QA');
   await opCtx.close(); await qaCtx.close();
+});
+
+test('TB-10 (owner 30 Nov 2026) a stage worked in two rooms clears each room: "Clear another room" on the line clearance, each room on the batch screen and at production approval', async ({ browser }) => {
+  const setup = await browser.newContext();
+  const clearance = { key: 'clearance', block: { id: 'line-clearance', version: 1 }, checker: true, settings: {} };
+  const ph = { key: 'ph', block: { id: 'check', version: 1 }, checker: true, settings: { what: 'pH', unit: '', limit: { low: '5.0', high: '7.0', unit: '' } } };
+  const yieldStep = { key: 'yield', block: { id: 'stage-yield', version: 1 }, checker: true, settings: { theoretical: '0.100 kg', yieldLimit: { low: '97.0', high: '100.5', unit: '%' } } };
+  const batch = await issueBatch(await setup.newPage(), {}, { roomTypes: ['Blending'], role: 'Blending operator', steps: [clearance, ph, yieldStep] });
+  await setup.close();
+  const opCtx = await browser.newContext();
+  const op = await opCtx.newPage();
+  await logIn(op, 'op1');
+  // A line clearance of one room: the room picked, every question answered yes, the label typed, signed done.
+  const clear = async (room: string, start = true) => {
+    if (start) await op.getByRole('button', { name: 'Start', exact: true }).click();
+    await op.getByRole('group', { name: 'Room' }).getByRole('button', { name: new RegExp(`^${room}`) }).click();
+    // Three questions of the clearance and, with no Logbook link, three of the room's status label.
+    await expect(op.locator('.toggle')).toHaveCount(6);
+    for (const g of await op.locator('.toggle').all()) await g.getByRole('button', { name: 'Yes' }).click();
+    await op.getByLabel('Cleaned on (date and time on the label)').fill('30/11/2026 09:00');
+    await op.getByLabel('Cleaned on (date and time on the label)').press('Enter');
+    await op.getByLabel('Cleaned by (name on the label)').fill('A. Cleaner');
+    await op.getByLabel('Cleaned by (name on the label)').press('Enter');
+    await op.getByRole('button', { name: 'Done', exact: true }).click();
+    await sign(op);
+  };
+  await op.goto(`/#/batch/${batch.id}`);
+  await op.getByRole('button', { name: /^1 Line clearance/ }).click();
+  await clear('BLN-01');
+  // The stage may be worked in two rooms (master data): the next room's clearance is offered, and starts at once.
+  await op.getByRole('button', { name: 'Clear another room' }).click();
+  await expect(op.locator('.action-bar')).toContainText('Room is not recorded');
+  await clear('BLN-02', false);
+  await op.getByRole('button', { name: `← Batch ${batch.batchNo}` }).click();
+  await expect(op.locator('.step-row').nth(0)).toContainText('Room BLN-01');
+  await expect(op.locator('.step-row').nth(1)).toContainText('Room BLN-02');
+  await op.goto(`/#/batch/${batch.id}/approve`);
+  await expect(op.getByRole('region', { name: 'Production approval' })).toContainText('Line clearance, Blending: BLN-01: cleared, not checked yet · BLN-02: cleared, not checked yet');
+  await opCtx.close();
 });

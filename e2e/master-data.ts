@@ -33,6 +33,8 @@ export function seedMasterData(m: FakeMaster) {
   m.rooms_.push(
     { ...item('rm-dsp', 'DSP-01', 'Dispensing booth 1'), area: 'Dispensing', grade: 'D' },
     { ...item('rm-bln', 'BLN-01', 'Blending room 1'), area: 'Blending', grade: 'D' },
+    // Owner 30 Nov 2026: a stage worked in two rooms clears each (e2e/floor.spec.ts).
+    { ...item('rm-bln2', 'BLN-02', 'Blending room 2'), area: 'Blending', grade: 'D' },
     { ...item('rm-cmp', 'CMP-01', 'Compression room 1'), area: 'Compression', grade: 'D' },
   );
 }
