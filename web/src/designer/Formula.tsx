@@ -25,7 +25,8 @@ export function FormulaTable({ doc, onChange, md, masters, selected, onSelect, p
   const linked = [...new Set(masters.filter((m) => m.header.productItemId === doc.header.productItemId).flatMap((m) => m.materialIds))];
   const valid = (mg: string) => /^\d+(\.\d+)?$/.test(mg);
   const core = lines.filter((l) => l.place !== 'coating' && l.role !== 'solvent');
-  const coat = lines.filter((l) => l.place === 'coating');
+  // The coating solvent evaporates: not in the weight gain (end-to-end run 30 Nov 2026), as the master check counts it.
+  const coat = lines.filter((l) => l.place === 'coating' && l.role !== 'solvent');
   const coreTotal = core.every((l) => valid(l.mgPerTablet)) ? total(core) : null;
   const coatTotal = coat.every((l) => valid(l.mgPerTablet)) ? total(coat) : null;
   const gain = doc.header.coatedWeightMg && valid(doc.header.coatedWeightMg) && valid(doc.header.coreWeightMg) ? new Dec(doc.header.coatedWeightMg).minus(doc.header.coreWeightMg) : null;
@@ -73,7 +74,7 @@ export function FormulaTable({ doc, onChange, md, masters, selected, onSelect, p
             <Picker label="Material" first={linked} firstLabel={`Materials of ${doc.header.productCode} in other masters`}
               items={md.materials.map((m) => ({ id: m.itemId, code: m.code, name: m.name, note: [m.category, lines.some((l) => l.materialItemId === m.itemId) ? 'in the formula already (a second line: another place or tablet layer)' : null].filter(Boolean).join(' · ') || undefined, off: !m.active ? 'inactive' : undefined }))}
               onPick={(m) => {
-                const line: FormulaLine = { key: newKey(m.code, lines.map((l) => l.key)), materialItemId: m.id, code: m.code, name: m.name, mgPerTablet: '', role: 'excipient', place: 'intragranular' };
+                const line: FormulaLine = { key: newKey(m.code, lines.map((l) => l.key)), materialItemId: m.id, code: m.code, name: m.name, mgPerTablet: '', role: roleOf(m), place: 'intragranular' };
                 set([...lines, line]); onSelect(lines.length); setAdding(false);
               }} />
             <div className="actions"><button type="button" onClick={() => setAdding(false)}>Close</button></div>
@@ -253,4 +254,13 @@ function AdjustPanel({ doc, line, onChange, problems, onAnswer }: { doc: MasterD
       {problems.map((p, i) => <div key={i} className={p.level === 'error' ? 'error' : 'notice'}>{p.level === 'error' ? '⛔' : '⚠️'} {p.message}{p.question && <AnswerBox key={p.question.key} p={p} onAnswer={onAnswer} />}</div>)}
     </div>
   );
+}
+
+/**
+ * End-to-end run 30 Nov 2026: a new API line started as "Excipient". The role is read from the material's code in master
+ * data (API-…, SOL-…; water for injection or purified water is a solvent); the author can still change it.
+ */
+function roleOf(m: { code: string; name: string }): FormulaLine['role'] {
+  if (/^API[-_ ]/i.test(m.code)) return 'api';
+  return /^(SOL|WFI)[-_ ]/i.test(m.code) || /water for injection|purified water/i.test(m.name) ? 'solvent' : 'excipient';
 }
