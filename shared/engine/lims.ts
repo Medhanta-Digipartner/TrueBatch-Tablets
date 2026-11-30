@@ -202,6 +202,26 @@ export function ipcCodes(doc: MasterSteps, stage: number, step: number, fields: 
   return out;
 }
 /**
+ * Loop round 1 (30 Nov 2026, Injectables bulk test): the limit setting an in-process field is asked under. An optional
+ * field with a fixed unit that the block checks against a limit of the master (a C1 check) goes to QC only when the master
+ * sets that limit: a bulk test whose master limits pH and assay asks QC for those two, not for every test the block can
+ * hold (QLIMS takes the sample against a specification with just those). A field whose unit the master sets is asked by
+ * its unit (labTests); any other in-process field is always asked. The step still asks for every field (the master may
+ * record more), and a field with its limit set is required to sign (batch.ts limitedMissing).
+ */
+export function limitSetting(f: BlockField, calcs: readonly { template: string; args: Record<string, unknown> }[]): string | null {
+  if (!f.optional || f.unit?.startsWith('$')) return null;
+  const ref = (x: unknown) => (typeof x === 'string' && x.startsWith('$') ? x.slice(1).replace(/\?$/, '') : undefined);
+  const c = calcs.find((x) => x.template === 'C1' && ref(x.args.value) === f.name && ref(x.args.limit));
+  return c ? ref(c.args.limit)! : null;
+}
+/** Whether a lab request asks QC for this in-process field of the block, with the master step's settings (limitSetting). */
+export function labAsked(block: { fields: readonly BlockField[]; calcs: readonly { template: string; args: Record<string, unknown> }[] }, name: string, settings: Readonly<Record<string, unknown>>): boolean {
+  const f = block.fields.find((x) => x.name === name);
+  const s = f && limitSetting(f, block.calcs);
+  return !s || (settings[s] !== undefined && settings[s] !== null);
+}
+/**
  * The in-process QC fields of a step, as the tests of its lab request (`unitOf`: the field's unit in this step; `codes`:
  * ipcCodes of the step). Round 43: a field whose unit is not set is not asked for (Tablets' in-process fields have a
  * fixed unit, %, so none is left out today; the rule is the same in every edition). Round 45: a staged list is one test.
@@ -326,7 +346,7 @@ export function inProcessFit(r: Pick<QcResult, 'testName' | 'coaNumber' | 'unit'
 // the test is asked only when the master sets it (columns added at the end, 0033).
 export interface LabFieldParameter { block: string; blockName: string; field: string; code: string; label: string; labelSetting: string | null; unit: string | null; unitSetting: string | null; individual: number | null;
   labelPartSetting: string | null; labelPart: string | null; whenSetting: string | null }
-export function labFieldParameters(blocks: readonly { id: string; name: string; fields: readonly BlockField[] }[]): LabFieldParameter[] {
+export function labFieldParameters(blocks: readonly { id: string; name: string; fields: readonly BlockField[]; calcs: readonly { template: string; args: Record<string, unknown> }[] }[]): LabFieldParameter[] {
   return blocks.flatMap((b) => {
     const codes = ipcCodes({ stages: [{ steps: [{ block: { id: b.id } }] }] }, 0, 0, b.fields);
     return labTests(b.fields, (f) => f.unit ?? '', codes).map((t) => {
@@ -334,7 +354,7 @@ export function labFieldParameters(blocks: readonly { id: string; name: string; 
       const set = f.unit?.startsWith('$');
       return { block: b.id, blockName: b.name, field: t.name, code: t.code, label: t.label, labelSetting: f.labelFrom ?? null,
         unit: set ? null : t.unit, unitSetting: set ? f.unit!.slice(1) : null, individual: t.individual,
-        labelPartSetting: f.labelPart?.setting ?? null, labelPart: f.labelPart?.replaces ?? null, whenSetting: f.when ?? null };
+        labelPartSetting: f.labelPart?.setting ?? null, labelPart: f.labelPart?.replaces ?? null, whenSetting: f.when ?? limitSetting(f, b.calcs) };
     });
   });
 }
