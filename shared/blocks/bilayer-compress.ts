@@ -36,7 +36,7 @@ export const bilayerCompress: Block = {
     { name: 'layerOneEach', label: 'Each layer 1 sample', template: 'C3', args: { readings: '$layerOneWeights', band: { plusMinusPercent: '$layerOneBand', of: 'mean' }, noun: 'layer 1 samples', meanLimit: '$layerOneLimit' } },
     { name: 'meanWeight', label: 'Tablet mean weight', template: 'T7', args: { readings: '$weights', limit: '$meanLimit' } },
     { name: 'individualWeights', label: 'Individual weights', template: 'C3', args: { readings: '$weights', band: { plusMinusPercent: '$weightBand', of: 'mean' }, allowedOutside: 2, outer: { plusMinusPercent: '$weightOuterBand', of: 'mean' }, noun: 'tablets', meanLimit: '$meanLimit' } },
-    { name: 'layerTwoMean', label: 'Layer 2 mean weight (tablet less layer 1)', template: 'T1', args: { a: '$meanWeight', b: '$layerOneMean', names: ['tablet mean weight', 'layer 1 mean weight'] } },
+    { name: 'layerTwoMean', label: 'Layer 2 mean weight (tablet less layer 1)', template: 'T1', args: { a: '$meanWeight', b: '$layerOneMean', names: ['tablet mean weight', 'layer 1 mean weight'], meansOf: ['$weights', '$layerOneWeights'] } },
     { name: 'layerTwoCheck', label: 'Layer 2 mean weight against its limits', template: 'C1', args: { value: '$layerTwoMean', limit: '$layerTwoLimit' } },
     { name: 'meanHardness', label: 'Hardness', template: 'T7', args: { readings: '$hardness', limit: '$hardnessLimit' } },
     { name: 'meanThickness', label: 'Thickness', template: 'T7', args: { readings: '$thickness', limit: '$thicknessLimit' } },

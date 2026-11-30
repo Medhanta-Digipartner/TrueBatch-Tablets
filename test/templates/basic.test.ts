@@ -20,6 +20,12 @@ describe('T1 Difference', () => {
     expect(ok(t1Difference({ a: '52.400 kg', b: '2.100 kg' })).shown).toBe('52.400 kg − 2.100 kg = 50.300 kg');
   });
 
+  it('T1: two means are shown at their readings\' decimals + 1 (loop round 2, bilayer layer 2 mean)', () => {
+    const r = ok(t1Difference({ a: { value: '400.000', unit: 'mg' }, b: { value: '240.000', unit: 'mg' }, meansOf: [['401 mg', '399 mg'], ['240 mg']] }));
+    expect(r.shown).toBe('400.0 mg − 240.0 mg = 160.0 mg');
+    expect(ok(t1Difference({ a: { value: '400.33333', unit: 'mg' }, b: { value: '240.15', unit: 'mg' }, meansOf: [['400.1 mg'], ['240.15 mg']] })).shown).toBe('400.333 mg − 240.150 mg = 160.183 mg');
+  });
+
   it('T1: effervescent drying end point (formulation 43): inlet 60 °C − exhaust 59.4 °C = 0.6 °C ≤ 1 °C', () => {
     const r = ok(t1Difference({ a: '60.0 °C', b: '59.4 °C', names: ['inlet', 'exhaust'], limit: { high: '1.0', unit: '°C' } }));
     expect(r.unit).toBe('Δ°C');

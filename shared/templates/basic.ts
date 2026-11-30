@@ -2,7 +2,7 @@
  * T1 Difference, T2 Total, T3 % of target, T4 Accountability, T5 % change,
  * T6 Ratio and powder indices, T21 Lesser / greater of values.
  */
-import { checkOf, defaultDecimals, Dec, fmt, HUNDRED, needKind, parse, refuse, run, sameKind, show, shownNumber, to, unitOf, ZERO, type Outcome, type Q } from './core.js';
+import { checkOf, decimalsOf, defaultDecimals, Dec, fmt, HUNDRED, needKind, parse, refuse, run, sameKind, show, shownNumber, to, unitOf, ZERO, type Outcome, type Q } from './core.js';
 import type { Limit } from './rounding.js';
 import { differenceUnitOf, type Kind } from './units.js';
 
@@ -19,6 +19,9 @@ export interface T1Input {
   readonly allowNegative?: boolean;
   readonly names?: readonly [string, string];
   readonly limit?: Limit;
+  /** a and b are means of these readings (lists of lists): both and the difference are shown as T7 shows a mean, at
+   *  the readings' decimals + 1 ("400.0 mg − 240.0 mg = 160.0 mg"), not at the full value passed on. */
+  readonly meansOf?: readonly (readonly Q[])[];
 }
 
 /** T1 Difference: a − b (gross − tare is the common case). Temperatures give a temperature difference. */
@@ -48,6 +51,13 @@ export function t1Difference(i: T1Input): Outcome {
     // Loop round 1 (30 Nov 2026, TL260010: "0.09028 kg − 0.05 kg = 0.040 kg"): the difference keeps the decimals its
     // readings were written with (in its own unit), so a small weighing is not cut to the unit's decimals.
     const written = a.unit.symbol === unit && b.unit.symbol === unit ? Math.max(...[a.text, b.text].map((x) => (/^-?\d+\.(\d+)/.exec(x)?.[1]?.length ?? 0))) : 0;
+    // Loop round 2 (30 Nov 2026, TB260019: "400.000 mg − 240.000 mg = 160.000 mg" beside means shown 400.0 mg): two
+    // means are shown at their readings' decimals + 1, as their own lines show them.
+    const typed = (i.meansOf ?? []).flat().map((q) => (typeof q === 'string' ? q.trim().split(/\s+/)[0] ?? '' : q.value));
+    if (typed.length && a.unit.symbol === unit && b.unit.symbol === unit) {
+      const md = i.decimals ?? Math.max(...typed.map(decimalsOf)) + 1;
+      return { ok: true, value, unit, shown: `${show(a.v, unit, md)} − ${show(b.v, unit, md)} = ${show(value, unit, md)}`, ...checkOf(value, unit, i.limit) };
+    }
     const dp = i.decimals ?? Math.max(defaultDecimals(unit), Math.min(written, 6), 0);
     return { ok: true, value, unit, shown: `${a.text} − ${b.text} = ${show(value, unit, dp)}`, ...checkOf(value, unit, i.limit) };
   });
