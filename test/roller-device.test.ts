@@ -2,6 +2,7 @@
 // inhaler), run by the engine like any other block: the master check, record → done, out of limits needs a deviation
 // note, and the device assembly's component is a material use for MMS.
 import { describe, expect, it } from 'vitest';
+import { pdfJson } from './helpers.js';
 import { findBlock } from '../shared/blocks/index.js';
 import { blockProblems } from '../shared/blocks/format.js';
 import { batchRefusal, batchView, doneProblems, evaluate, materialUses, openSteps, parseKey, type BatchEvent, type StepEvent, type Value } from '../shared/engine/index.js';
@@ -140,7 +141,7 @@ describe('the batch record PDF', () => {
     const a = assembled();
     const events = [ev('started', '0.1.0.1'), ev('value', '0.1.0.1', { payload: { values: r1, results: evaluate(doc, [], K('0.1.0.1'), r1) } }), ev('done', '0.1.0.1'),
       ev('started', '1.1.0.1'), ev('value', '1.1.0.1', { payload: { values: a, results: evaluate(doc, [], K('1.1.0.1'), a) } }), ev('done', '1.1.0.1')];
-    const pdf = JSON.stringify(batchRecordDoc({ batch: { id: 1, batchNo: 'TB260146', masterVersionId: 1, issuedBy: 1, issuedAt: at(0) }, doc,
+    const pdf = pdfJson(batchRecordDoc({ batch: { id: 1, batchNo: 'TB260146', masterVersionId: 1, issuedBy: 1, issuedAt: at(0) }, doc,
       events: events.map((e) => ({ ...e, personName: 'RAMESH' })), batchEvents: [], now: at(1000), versionNo: 1, issuedByName: 'SUPER', signatures: [] }, 'QA'));
     for (const text of ['Roller compaction with periodic checks', 'Roll force', '8.0 kN/cm', 'Ribbon density', 'Mill screen', 'Device assembly', 'AQL inspection',
       'Sample 80 of 980', 'Accountability of the component', 'Lot AI-HSG-2601: 1005 units']) expect(pdf, text).toContain(text);

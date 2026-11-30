@@ -11,6 +11,7 @@ import { qcReportText } from '../shared/engine/release.js';
 import { batchRecordDoc } from '../server/batch-record.js';
 import { labRequestOf, loadBatch, recordInput } from '../server/routes/batches.js';
 import { call, freshApp, handLabels, login, proofFor, seedUser, TEST_DATABASE_URL, type TestApp } from './helpers.js';
+import { pdfJson } from './helpers.js';
 import { small } from './engine-fixture.js';
 
 // Readers round 2: QC's certificate of analysis (CoA) and results from Medhanta LIMS (coa_v1, result_v1), read through
@@ -266,7 +267,7 @@ describe('QC approval of the batch with its CoA from QLIMS', () => {
     // The CoA number as LIMS writes it.
     expect(e!.payload).toMatchObject({ reportNo: good, source: { from: 'lims', shown: expect.stringContaining(`QLIMS CoA ${good}`) } });
     const l = (await loadBatch(t.sql, b.id))!;
-    const pdf = JSON.stringify(batchRecordDoc(await recordInput(t.sql, l, t.master), 'QUINN', new Date(), false));
+    const pdf = pdfJson(batchRecordDoc(await recordInput(t.sql, l, t.master), 'QUINN', new Date(), false));
     expect(pdf).toContain(`QC report ${good} (QLIMS CoA ${good}`);
   });
 
@@ -544,7 +545,7 @@ describe('an in-process result picked from QLIMS: blend uniformity', () => {
 
   it('TB-22 the batch record PDF shows the values from QLIMS with the report and request', async () => {
     const l = (await loadBatch(t.sql, b.id))!;
-    const pdf = JSON.stringify(batchRecordDoc(await recordInput(t.sql, l, t.master), 'ASHA', new Date(), false));
+    const pdf = pdfJson(batchRecordDoc(await recordInput(t.sql, l, t.master), 'ASHA', new Date(), false));
     expect(pdf).toContain(`from QLIMS in-process report ${good.number}: Uniformity (request ${b.batchNo}/${key}, requested `);
   });
 
@@ -713,7 +714,7 @@ describe('round 43: a step started before QLIMS in-process requests', () => {
     const review = (await as('asha', 'GET', `/api/batches/${b.id}/review`)).json() as { hand: { field: string; link: string; state: string }[] };
     expect(review.hand).toContainEqual(expect.objectContaining({ field: 'results', link: 'lims', state: 'no_request' }));
     const l = (await loadBatch(t.sql, b.id))!;
-    expect(JSON.stringify(batchRecordDoc(await recordInput(t.sql, l, t.master), 'ASHA', new Date(), false))).toContain('BY HAND: started before QLIMS in-process requests');
+    expect(pdfJson(batchRecordDoc(await recordInput(t.sql, l, t.master), 'ASHA', new Date(), false))).toContain('BY HAND: started before QLIMS in-process requests');
   });
 
   it('a step with its own lab request is not one: typing is still refused while QLIMS answers', async () => {

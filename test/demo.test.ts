@@ -10,6 +10,7 @@ import { PACKING } from '../packing/product.js';
 import { doneProblems, evaluate, lateItems, openSteps, timers, type StepEvent } from '../shared/engine/index.js';
 import { at, ev, pass, reading, small } from './engine-fixture.js';
 import { call, fakeSignOn, freshApp, login, proofFor, seedUser, TEST_PROOF_KEY, type TestApp } from './helpers.js';
+import { pdfJson } from './helpers.js';
 
 // Demo installations only (TRUEBATCH_DEMO=1): a skip event satisfies the wait the timers compute, nothing else changes;
 // the button, the route and the terminal command are refused anywhere else.
@@ -143,10 +144,10 @@ describe('demo skip through the server', () => {
     expect(history.events[2]).toMatchObject({ personName: 'ASHA', payload: { label: 'Minimum time of “Check a value against limits: pH” (30 min)' } });
     const review = (await as('meera', 'GET', `/api/batches/${b.id}/review`)).json() as { demoSkips: { kind: string; personName: string }[] };
     expect(review.demoSkips).toMatchObject([{ kind: 'demo_wait_skipped', personName: 'ASHA' }]);
-    const pdf = JSON.stringify(batchRecordDoc(await recordInput(t.sql, (await loadBatch(t.sql, b.id))!), 'QA'));
+    const pdf = pdfJson(batchRecordDoc(await recordInput(t.sql, (await loadBatch(t.sql, b.id))!), 'QA'));
     expect(pdf).toMatch(/DEMO: wait skipped by ASHA at \d+ \w+ 2026, \d\d:\d\d IST/);
     // A demo installation's PDF says DEMO in the header and footer of every page; any other's does not.
-    const page = (demo: boolean) => { const d = batchRecordDoc({ ...input }, 'QA', new Date(), demo); return JSON.stringify([d.header, typeof d.footer === 'function' ? d.footer(2, 3, { width: 0, height: 0 } as never) : d.footer]); };
+    const page = (demo: boolean) => { const d = batchRecordDoc({ ...input }, 'QA', new Date(), demo); return pdfJson([d.header, typeof d.footer === 'function' ? d.footer(2, 3, { width: 0, height: 0 } as never) : d.footer]); };
     const input = await recordInput(t.sql, (await loadBatch(t.sql, b.id))!);
     expect(page(true)).toMatch(/"text":"DEMO · ".*DEMO installation, not a GMP record/);
     expect(page(false)).not.toContain('DEMO');

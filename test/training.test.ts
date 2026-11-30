@@ -8,6 +8,7 @@ import { trainingCheck, trainingText, trainingTyped, neededText } from '../share
 import { masterSchema } from '../shared/master/schema.js';
 import { describeMaster } from '../web/src/designer/describe.js';
 import { call, freshApp, login, proofFor, seedUser, TEST_DATABASE_URL, type TestApp } from './helpers.js';
+import { pdfJson } from './helpers.js';
 import { ev, small } from './engine-fixture.js';
 
 // Only trained people sign (owner, 17 Nov 2026): a step that names a training is signed, performed or checked, only by
@@ -156,7 +157,7 @@ describe('signing a step that names a training', () => {
     expect(trainingTyped(events).map((x) => [x.kind, x.code, x.state])).toEqual([['done', 'SOP-STR-004', 'down'], ['checked', 'SOP-STR-004', 'down']]);
     const r = (await as('qaperson', 'GET', `/api/batches/${id}/review`)).json() as { trainingTyped: { kind: string; personName: string; code: string }[] };
     expect(r.trainingTyped.map((x) => [x.kind, x.personName, x.code])).toEqual([['done', 'ASHA', 'SOP-STR-004'], ['checked', 'KIRAN', 'SOP-STR-004']]);
-    const pdf = JSON.stringify(batchRecordDoc(await recordInput(t.sql, (await loadBatch(t.sql, id))!), 'QA'));
+    const pdf = pdfJson(batchRecordDoc(await recordInput(t.sql, (await loadBatch(t.sql, id))!), 'QA'));
     expect(pdf).toContain('Training typed by hand (TIDE not reachable)');
     expect(pdf).toContain('TRAINING TYPED BY HAND (TIDE NOT REACHABLE): SOP-STR-004 OPERATING THE STIRRER');
     expect(pdf).toContain('SOP-STR-004 Operating the stirrer: ticked \\"I am trained\\", TIDE link down');
@@ -179,7 +180,7 @@ describe('signing a step that names a training', () => {
     expect((await as('kiran', 'GET', `/api/batches/${id}/steps/0.1.0.1/training`)).json()).toEqual({ skill: null });
     expect((await sign('asha', id, 'done')).statusCode).toBe(200);
     expect((await eventsOf(id)).find((e) => e.kind === 'done')!.payload.training).toBeUndefined();
-    const pdf = JSON.stringify(batchRecordDoc(await recordInput(t.sql, (await loadBatch(t.sql, id))!), 'QA'));
+    const pdf = pdfJson(batchRecordDoc(await recordInput(t.sql, (await loadBatch(t.sql, id))!), 'QA'));
     expect(pdf).not.toContain('Training typed by hand');
   });
 
