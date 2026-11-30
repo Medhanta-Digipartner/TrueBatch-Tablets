@@ -38,7 +38,8 @@ export function valueText(v: Value | undefined, stockUnit?: string): string {
   // Master data's version of a machine or room stays in the event; the record names the item (owner, 17 Nov 2026).
   if (isItem(v)) return `${v.code} · ${v.name}`;
   if (typeof v === 'object') return `${v.value}${v.unit ? ` ${unitName(v.unit, stockUnit)}` : ''}`;
-  return plantText(v, true);
+  // The time and its zone stay on one line in a narrow column ("22:17" never ends a line with "IST" on the next).
+  return plantText(v, true).replace(/(\d{2}:\d{2}) IST\b/g, '$1\u00a0IST');
 }
 /** The bulk tablets issued, grouped as the batch screen's header shows them ("8,100 tablets"). */
 const issuedTablets = (v: Value | undefined) => (v && typeof v === 'object' && !Array.isArray(v) && 'value' in v && /^\d+$/.test(String(v.value))
