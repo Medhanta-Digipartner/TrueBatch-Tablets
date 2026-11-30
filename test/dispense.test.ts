@@ -89,6 +89,12 @@ describe('the requirement and the weighings, worked out in the engine', () => {
     const d = tablet();
     const lub = { key: 'lub', block: { id: 'lubricate', version: 1 }, checker: true, settings: { lubricant: { formula: 'mgst' } } } as unknown as Parameters<typeof targetReason>[1];
     expect(targetReason(d, lub, false, false)).toBe('worked out from the granule weight after drying');
+    // Loop round 2: a lubricant on a direct blend (the stage it reads has no drying step) says its own basis.
+    d.stages.push({ ...d.stages[1]!, key: 'premix-2', name: 'Sifting and dry mixing (layer 2)', steps: d.stages[1]!.steps.filter((t) => t.block.id !== 'dry') });
+    const lub2 = { ...lub, settings: { ...lub.settings, granuleWeight: { ref: 'premix-2/yield/output' } } } as typeof lub;
+    expect(targetReason(d, lub2, false, false)).toBe('worked out from the actual weight after Sifting and dry mixing (layer 2)');
+    expect(targetReason(d, { ...lub2, settings: { ...lub.settings, granuleWeight: { ref: 'granulation/yield/output' } } } as typeof lub, false, false)).toBe('worked out from the granule weight after drying');
+    d.stages.pop();
     d.formula[0]!.adjust = { content: { formulaQuantityIs: 'dry' } };
     expect(targetReason(d, d.stages[1]!.steps[0]!, false, true)).toBe("lot not picked yet in the batch record (target depends on the lot's content)");
   });

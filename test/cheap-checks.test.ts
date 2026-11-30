@@ -18,6 +18,14 @@ describe('two APIs, one tablet weight (F0121)', () => {
     expect(q.message).toContain('Examplol and Lactose monohydrate share one tablet weight');
     expect(q.question!.options).toEqual(['Examplol', 'Lactose monohydrate']);
   });
+  it('a bilayer with the APIs in different layers is not asked (loop round 2)', () => {
+    const d = tablet();
+    d.formula[0] = { ...d.formula[0]!, layer: 1 };
+    d.formula[1] = { ...d.formula[1]!, role: 'api', adjust: undefined, layer: 2 };
+    expect(checks(d).some((p) => p.question?.key === 'controlling-api')).toBe(false);
+    d.formula[1] = { ...d.formula[1]!, layer: 1 };
+    expect(checks(d).some((p) => p.question?.key === 'controlling-api')).toBe(true);
+  });
 });
 
 describe('a label claim from several salts (F0487)', () => {

@@ -229,8 +229,11 @@ type Ask = (path: string, key: string, message: string, options: string[], needs
 function extraChecks(doc: MasterDoc, ask: Ask, refuse: (path: string, message: string) => void): void {
   const core = doc.formula.filter((l) => l.place !== 'coating' && l.role !== 'solvent');
   const apis = core.filter((l) => l.role === 'api');
-  const names = [...new Set(apis.map((l) => l.name))];
-  // Two APIs, one tablet weight: moving the weight to correct one changes the other's dose by the same %.
+  // Two APIs, one tablet weight: moving the weight to correct one changes the other's dose by the same %. Loop round 2
+  // (30 Nov 2026): APIs in different tablet layers (bilayer) do not share a weight, each layer weight is set on its own;
+  // a line with no layer shares the weight with every layer.
+  const sameWeight = (a: FormulaLine, b: FormulaLine) => a.name !== b.name && (!a.layer || !b.layer || a.layer === b.layer);
+  const names = [...new Set(apis.filter((l) => apis.some((o) => sameWeight(l, o))).map((l) => l.name))];
   if (names.length >= 2) {
     ask('formula', 'controlling-api', `${names.join(' and ')} share one tablet weight: moving the weight to correct the dose of one changes the dose of the other by the same %. Which API controls the tablet weight? The other's content at that weight must stay within its limits.`, names);
   }

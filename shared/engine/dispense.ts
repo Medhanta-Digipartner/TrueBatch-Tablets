@@ -102,10 +102,24 @@ export function targetReason(doc: MasterDoc, st: Step, notApplicable: boolean, n
   if (notApplicable) return 'step not applicable for this batch';
   const a = weighedLine(doc, st)?.adjust;
   if (noLot) return `lot not picked yet in the batch record (target depends on the lot's ${a?.potency ? 'assay' : a?.content ? 'content' : 'molecular weight'})`;
-  if (st.block.id === 'lubricate') return 'worked out from the granule weight after drying';
+  if (st.block.id === 'lubricate') return lubricantBasis(doc, st);
   if (formulaOf(st)?.adjusted && a?.compensates?.length) return 'compensating filler: worked out after the lines it compensates';
   if (formulaOf(st)?.adjusted && (a?.potency || a?.content)) return "lot's certificate values not complete yet in the batch record";
   return 'not worked out yet in the batch record';
+}
+
+/**
+ * Loop round 2 (30 Nov 2026, TB260019: a layer 2 lubricant on a direct blend said "after drying"): the weight a lubricant
+ * is worked out from, in the words of its basis: the granules after drying only when the stage it reads (or, with no
+ * link, the master) has a drying step; otherwise the weight after that stage, named.
+ */
+function lubricantBasis(doc: MasterDoc, st: Step): string {
+  const g = st.settings.granuleWeight;
+  const ref = g && typeof g === 'object' && 'ref' in g && typeof g.ref === 'string' ? g.ref.split('/')[0] : undefined;
+  const from = ref ? doc.stages.find((x) => x.key === ref) : undefined;
+  const dries = (steps: readonly Step[]) => steps.some((t) => t.block.id === 'dry' || t.block.id === 'dry-constant');
+  if (from ? dries(from.steps) : doc.stages.some((x) => dries(x.steps))) return 'worked out from the granule weight after drying';
+  return from ? `worked out from the actual weight after ${from.name}` : 'worked out from the actual blend weight in the batch record';
 }
 
 /** One weighing MMS made against a line (report.dispense_v1). Numbers as MMS wrote them. */
