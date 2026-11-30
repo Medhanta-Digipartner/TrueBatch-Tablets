@@ -21,6 +21,6 @@ export const uniformityByWeight: Block = {
     { name: 'labelClaim', label: 'Label claim per tablet', kind: 'quantity', formulaField: 'labelClaim' },
   ],
   calcs: [
-    { name: 'acceptance', label: 'Content uniformity', template: 'T14', args: { method: 'weight variation', coating: '$coating', weights: { readings: '$weights' }, assay: '$assay', labelClaim: '$labelClaim' } },
+    { name: 'acceptance', label: 'Uniformity by weight, acceptance value', template: 'T14', args: { method: 'weight variation', coating: '$coating', weights: { readings: '$weights' }, assay: '$assay', labelClaim: '$labelClaim' } },
   ],
 };

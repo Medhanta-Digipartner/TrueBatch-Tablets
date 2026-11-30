@@ -307,6 +307,15 @@ function formulaChecks(doc: MasterDoc, out: Problem[], error: (path: string, mes
     if (!a) return;
     if (a.potency && a.content) error(`formula[${i}].adjust`, 'A line is adjusted for potency (T9) or for content (T18), not both');
     for (const k of a.compensates ?? []) if (k === l.key || !doc.formula.some((x) => x.key === k)) error(`formula[${i}].adjust.compensates`, `No other formula line ${k} to compensate`);
+    // Loop round 1 (30 Nov 2026, Capsules TC260012): a filler weighed before a line it makes up for works its target out
+    // from that line's target only, and must be signed again once that line is weighed: weigh it after.
+    const filler = adjustedStep(doc, l.key);
+    for (const k of a.compensates ?? []) {
+      const other = adjustedStep(doc, k);
+      if (filler && other && filler.at < other.at) {
+        out.push({ level: 'warning', path: `formula[${i}].adjust.compensates`, message: `${l.name} is weighed (${filler.where}) before ${doc.formula.find((x) => x.key === k)?.name ?? k} (${other.where}), whose adjusted quantity it makes up for: weigh it after that line` });
+      }
+    }
     const sampleMw = a.salt?.from.mwFromLot ? a.salt.from.mw : a.salt?.to.mwFromLot ? a.salt.to.mw : undefined;
     const values = { ...SAMPLE, content: nominal(l), ...(sampleMw ? { lotMw: { value: sampleMw, unit: 'g/mol' } } : {}) };
     if (a.content?.second && (!doc.formula.some((x) => x.key === a.content!.second!.line && x.key !== l.key) || new Dec(a.content.second.low).gte(a.content.second.high))) {
@@ -340,6 +349,17 @@ function formulaChecks(doc: MasterDoc, out: Problem[], error: (path: string, mes
   calculationChecks(doc, out);
 }
 
+/** The first step that takes a line's adjusted quantity (its weighing), in master order, and where it is in words. */
+function adjustedStep(doc: MasterDoc, key: string): { at: number; where: string } | undefined {
+  let n = 0;
+  for (const s of doc.stages) {
+    for (const [ti, st] of s.steps.entries()) {
+      n++;
+      if (Object.values(st.settings).some((v) => typeof v === 'object' && v !== null && 'formula' in v && v.formula === key && v.adjusted)) return { at: n, where: `${s.name}, step ${ti + 1}` };
+    }
+  }
+  return undefined;
+}
 const nominal = (l: FormulaLine) => (l.adjust?.content?.resultType === 'percent of theoretical' ? SAMPLE.assay : l.adjust?.content?.nominalContent ?? SAMPLE.assay);
 const quantityOf = (text: string | undefined) => { const m = QUANTITY.exec(text ?? ''); const u = m && findUnit(m[3] ?? ''); return m && u ? { v: new Dec(m[1]!), u, text: text! } : undefined; };
 const isMass = (text: string) => quantityOf(text)?.u.kind === 'mass';
