@@ -52,7 +52,7 @@ const issuedTablets = (v: Value | undefined) => (v && typeof v === 'object' && !
 // Round 3 Liquids item 16 ("0.160 kg" in the formula table beside "0.16000 kg (target 0.1600 kg)"): a formula line's
 // batch quantity to the decimals of its weighing target (the balance's readability once weighed), at least 3 and 4
 // significant figures, as the step shows its target.
-export const batchQuantityText = (q: Stored, dp = 3) => (q.ok && q.unit === 'kg' ? roundedText(new Dec(q.value), q.unit, dp) : endOf(q));
+export const batchQuantityText = (q: Stored, dp = 3, fixed = false) => (q.ok && q.unit === 'kg' ? (fixed ? `${new Dec(q.value).toFixed(dp, Dec.ROUND_HALF_UP)} kg` : roundedText(new Dec(q.value), q.unit, dp)) : endOf(q));
 const decimalsOfFigure = (f: unknown) => (typeof f === 'string' ? /\.(\d+)$/.exec(f.trim())?.[1]?.length ?? 0 : 0);
 const endOf = (r: Stored) => (r.ok ? (typeof r.toWeigh === 'string' ? `${r.toWeigh} ${r.unit}` : /=\s*([^=;]+)$/.exec(r.shown)?.[1]?.trim() ?? `${r.value} ${r.unit}`) : '');
 // A formula line's role and place in words, never their keys (owner, 17 Nov 2026).
@@ -145,7 +145,7 @@ export function batchRecordDoc(r: RecordInput, by: string, printedAt = new Date(
   if (!doc.pack) content.push(table([150, 90, 55, 80, '*'], ['Material', 'Role · place', 'mg per tablet', 'Batch quantity', 'Lots and dispensed quantities'], doc.formula.map((l) => {
     const q = lineQuantity(doc, [], { stage: 0, sub: 1, step: 0, round: 1 }, l, false, {});
     const weighed = steps.filter((v) => Object.values(stepOf(v).settings).some((s) => typeof s === 'object' && 'formula' in s && s.formula === l.key && (findBlock(stepOf(v).block)?.gmp === 'weighing' || stepOf(v).block.id === 'device-assembly')));
-    return [small(`${l.code} · ${l.name}`), small(rolePlace(doc, l)), small(l.mgPerTablet), small(batchQuantityText(q, Math.min(6, Math.max(3, ...weighed.map((v) => decimalsOfFigure(v.results.target?.ok ? v.results.target.toWeigh : undefined)))))),
+    return [small(`${l.code} · ${l.name}`), small(rolePlace(doc, l)), small(l.mgPerTablet), small(batchQuantityText(q, Math.min(6, Math.max(3, ...weighed.map((v) => decimalsOfFigure(v.results.target?.ok ? v.results.target.toWeigh : undefined)))), weighed.length === 0)),
       small(weighed.map((v) => {
         const net = v.results.net;
         if (!net) return `${notYet('weighed')} · ${stepName(v)}`;

@@ -50,6 +50,8 @@ describe('round 3: balance fine enough for the weighing tolerance (TB-11)', () =
   it('one quantity, one figure (Liquids item 16): the formula table at the decimals of the weighing target; a small adjusted quantity at 4 significant figures in each part', () => {
     const q = { ok: true, value: '0.16', unit: 'kg', shown: '8.000 mg/mL × 20 L = 0.160 kg' } as never;
     expect([batchQuantityText(q, 5), batchQuantityText(q), batchQuantityText({ ok: true, value: '20.16', unit: 'kg', shown: 'x = 20.160 kg' } as never)]).toEqual(['0.16000 kg', '0.1600 kg', '20.160 kg']);
+    // A non-weighed solvent line shows fixed decimals (no sub-1 significant-figure bump): coating water 0.850, not 0.8500 (loop round 6, display, formula table).
+    expect([batchQuantityText({ ok: true, value: '0.85', unit: 'kg', shown: 'x = 0.850 kg' } as never, 3, true), batchQuantityText({ ok: true, value: '1.35', unit: 'kg', shown: 'x = 1.350 kg' } as never, 3, true)]).toEqual(['0.850 kg', '1.350 kg']);
     const doc = tablet();
     const line = doc.formula.find((l) => l.adjust?.potency);
     if (!line) return;
