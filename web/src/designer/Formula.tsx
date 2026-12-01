@@ -5,7 +5,7 @@ import type { MasterData, MasterRow } from '../api-designer.js';
 import type { Problem } from '../../../shared/master/checks.js';
 import { lineQuantity } from '../../../shared/engine/index.js';
 import { Dec, t2Total } from '../../../shared/templates/index.js';
-import type { FormulaLine, MasterDoc } from '../../../shared/master/schema.js';
+import { lineUse, sharedMaterial, type FormulaLine, type MasterDoc } from '../../../shared/master/schema.js';
 import { AnswerBox, type OnAnswer } from './CheckPanel.js';
 import { grouped, move, newKey, qtyText } from './model.js';
 import { Decimal, Order, Picker } from './ui.js';
@@ -44,7 +44,13 @@ export function FormulaTable({ doc, onChange, md, masters, selected, onSelect, p
                 const bad = problems.some((p) => p.path.startsWith(`formula[${i}]`) && p.level === 'error');
                 return (
                   <tr key={l.key} className={selected === i ? 'sel' : bad ? 'bad-row' : ''} onClick={() => onSelect(i)}>
-                    <td><b>{l.code}</b><span className="cell-sub">{l.name}</span></td>
+                    <td><b>{l.code}</b><span className="cell-sub">{l.name}</span>
+                      {sharedMaterial(doc, l) && (() => {
+                        // Round 4: two lines of one material: each says which use it is ("binder"), after master data's name.
+                        const base = md.materials.find((m) => m.itemId === l.materialItemId)?.name ?? l.name;
+                        return <input aria-label={`Use of ${l.code} (line ${i + 1})`} placeholder="which use, e.g. binder" maxLength={80} value={lineUse(l.name, base)}
+                          onClick={(e) => e.stopPropagation()} onChange={(e) => put(i, { ...l, name: e.target.value.trim() ? `${base} (${e.target.value})` : base })} />;
+                      })()}</td>
                     <td><Decimal label={`mg per tablet of ${l.name}`} value={l.mgPerTablet} onChange={(v) => put(i, { ...l, mgPerTablet: v })} /></td>
                     <td><select aria-label={`Role of ${l.name}`} value={l.role} onChange={(e) => put(i, { ...l, role: e.target.value as FormulaLine['role'] })}>
                       <option value="api">API</option><option value="excipient">Excipient</option><option value="solvent">Removed in processing (solvent, processing aid)</option></select></td>

@@ -231,6 +231,17 @@ export type Answer = z.infer<typeof answerSchema>;
 export type Pack = z.infer<typeof packSchema>;
 export type PackMaterial = z.infer<typeof packMaterialSchema>;
 
+/**
+ * Round 4 (API TA260014: two purified water lines both read "Purified water" in the formula table): a line whose material
+ * another line also uses may say which use it is after master data's name, "Purified water (binder)".
+ * The use as written there; '' when the name is master data's name alone.
+ */
+export const lineUse = (name: string, base: string): string =>
+  name.startsWith(`${base} (`) && name.endsWith(')') ? name.slice(base.length + 2, -1) : '';
+/** Whether another formula line uses this line's material. */
+export const sharedMaterial = (doc: Pick<MasterDoc, 'formula'>, l: Pick<FormulaLine, 'materialItemId'>): boolean =>
+  doc.formula.filter((x) => x.materialItemId === l.materialItemId).length > 1;
+
 /** Every material a step may name: the formula lines, or a packing master's packing materials. */
 export const materialLines = (doc: MasterDoc): (FormulaLine | PackMaterial)[] => [...doc.formula, ...(doc.pack?.materials ?? [])];
 

@@ -6,9 +6,10 @@ import { parseId, requirePermission, type Permission, type SessionUser } from '.
 import { usableItem, type Master, type MasterProduct } from '../master.js';
 import { SignError, authenticateSigner, contentHash, sign, type Meaning } from '../signatures.js';
 import { BLOCKS } from '../../shared/blocks/index.js';
-import { blocking, masterChecks } from '../../shared/master/checks.js';
+import { blocking, masterChecks, type Problem } from '../../shared/master/checks.js';
+import { finenessChecks } from '../../shared/master/places.js';
 import { usesChecks } from '../../shared/master/places.js';
-import { masterSchema, type MasterDoc, type MasterState, type Pack } from '../../shared/master/schema.js';
+import { masterSchema, type MasterDoc, type MasterState, type Pack, lineUse, sharedMaterial } from '../../shared/master/schema.js';
 import { isHand, type Source } from '../../shared/engine/links.js';
 import { CHANGE_STEPS, approvedChange, namesProduct } from '../links.js';
 
@@ -36,7 +37,9 @@ async function withMasterData(master: Master, doc: MasterDoc): Promise<MasterDoc
     header: { ...doc.header, productCode: product.code, productName: product.name },
     formula: doc.formula.map((l) => {
       const m = usableItem(materials, l.materialItemId, 'material');
-      return { ...l, code: m.code, name: m.name };
+      // Round 4: master data's name; a line sharing its material with another keeps the use written after it.
+      const use = sharedMaterial(doc, l) ? lineUse(l.name, m.name).trim() : '';
+      return { ...l, code: m.code, name: use ? `${m.name} (${use})` : m.name };
     }),
     // Packing: the bulk product and every packing material too.
     ...(doc.pack ? { pack: (() => {
@@ -148,10 +151,21 @@ export function masterRoutes(app: FastifyInstance, sql: Sql) {
     const id = parseId(req.params.id);
     const v = id === null ? undefined : await masterVersion(sql, id);
     if (!v) return reply.code(404).send({ error: 'not_found' });
-    return { problems: [...masterChecks(v.doc), ...usesChecks(v.doc, v.doc.header.productItemId ? await app.master.uses(v.doc.header.productItemId).catch(() => null) : null)] };
+    return { problems: [...([...masterChecks(v.doc), ...usesChecks(v.doc, v.doc.header.productItemId ? await app.master.uses(v.doc.header.productItemId).catch(() => null) : null)]), ...await masterDataChecks(app, v.doc)] };
   });
 
   reviewRoutes(app, sql);
+}
+
+/**
+ * Round 4 (API TA260015; every edition): the checks against master data the server makes too, so far the balance
+ * fineness (shared/master/places.ts). Master data not answering: nothing is said (MMS checks the booth at weighing).
+ */
+async function masterDataChecks(app: FastifyInstance, doc: MasterDoc): Promise<Problem[]> {
+  try {
+    const [equipment, rooms] = await Promise.all([app.master.equipment(), app.master.rooms()]);
+    return finenessChecks(doc, { equipment, rooms });
+  } catch { return []; }
 }
 
 // ---- Review and approval (TB-02) ----
@@ -171,7 +185,8 @@ const REVIEW_NAMES = Object.keys(REVIEW_ACTIONS) as ReviewAction[];
 
 interface MasterEvent { id: number; kind: string; payload: { reason?: string; changeControl?: string; source?: { changeControl?: Source } }; person: number; personName: string; at: Date }
 // previous: the document of the version before this one of the same master (none for version 1).
-interface Loaded { v: VersionRow; events: MasterEvent[]; authors: number[]; previous?: { id: number; versionNo: number; state: MasterState; doc: MasterDoc } }
+// place: the master-data checks (masterDataChecks), read by the route before the refusals are worked out.
+interface Loaded { v: VersionRow; events: MasterEvent[]; authors: number[]; previous?: { id: number; versionNo: number; state: MasterState; doc: MasterDoc }; place?: Problem[] }
 
 async function loadReview(q: Sql | Tx, id: number, lock = false): Promise<Loaded | null> {
   const v = await masterVersion(q, id, lock);
@@ -215,7 +230,7 @@ export function reviewRefusal(action: ReviewAction, l: Loaded, user: SessionUser
   }
   if (action === 'submit' || action === 'approve') {
     // TB-01, and the calculation checks: errors, and warnings that need an answer and have none.
-    const open = masterChecks(l.v.doc).filter(blocking);
+    const open = [...masterChecks(l.v.doc), ...(l.place ?? [])].filter(blocking);
     if (open.length) return no(409, 'master_has_errors', `The master check shows ${open.length} problem${open.length === 1 ? '' : 's'} to fix or answer first (TB-01).`);
   }
   if (action === 'pass') {
@@ -274,6 +289,7 @@ function reviewRoutes(app: FastifyInstance, sql: Sql) {
     const id = parseId(req.params.id);
     const l = id === null ? null : await loadReview(sql, id);
     if (!l) return reply.code(404).send({ error: 'not_found' });
+    if (l.v.state === 'draft' || l.v.state === 'in_review') l.place = await masterDataChecks(app, l.v.doc);
     const comments = await sql`
       select c.id::int, c.path, c.text, u.full_name as "personName", c.at from master_comments c join users u on u.id = c.person_id
       where c.version_id = ${l.v.id} order by c.id`;
@@ -331,6 +347,7 @@ function reviewRoutes(app: FastifyInstance, sql: Sql) {
           // 1. read
           const l = await loadReview(tx, id, true);
           if (!l) throw new ReviewError(404, 'not_found');
+          if (action === 'submit' || action === 'approve') l.place = await masterDataChecks(app, l.v.doc);
           // 2. allowed?
           const no = reviewRefusal(action, l, user);
           if (no) throw new ReviewError(no.status, no.error, [no.message]);
