@@ -15,7 +15,7 @@ export interface Product extends Item {
   shelfLifeMonths?: number | null; expiryRule?: 'month before' | 'same month' | null;
 }
 export interface Material extends Item { category: string | null; unit: string | null }
-export interface Equipment extends Item { kind: 'equipment' | 'instrument'; type: string | null; room: string | null }
+export interface Equipment extends Item { kind: 'equipment' | 'instrument'; type: string | null; room: string | null; readability?: string | null; weightUnit?: string | null }
 export interface Room extends Item { area: string | null; grade: string | null }
 export interface MasterData { products: Product[]; materials: Material[]; equipment: Equipment[]; rooms: Room[] }
 

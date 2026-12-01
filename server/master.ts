@@ -14,7 +14,9 @@ export interface MasterProduct extends Base {
   shelfLifeMonths?: number | null; expiryRule?: 'month before' | 'same month' | null;
 }
 export interface MasterMaterial extends Base { category: string | null; unit: string | null }
-export interface MasterEquipment extends Base { kind: 'equipment' | 'instrument'; type: string | null; room: string | null }
+export interface MasterEquipment extends Base { kind: 'equipment' | 'instrument'; type: string | null; room: string | null;
+  // A balance's readability and its unit (g or kg), core D-166 (instrument_v1, last columns); null where not given or not published.
+  readability?: string | null; weightUnit?: string | null }
 export interface MasterRoom extends Base { area: string | null; grade: string | null }
 
 export interface Master {
@@ -58,7 +60,9 @@ export function sqlMaster(md: Sql): Master {
       select id as "itemId", code, name, version, active, category, unit from report.material_v1 order by code`]),
     equipment: () => read(async () => [
       ...(await md<MasterEquipment[]>`select id as "itemId", code, name, version, active, 'equipment' as kind, type, room_code as room from report.equipment_v1`),
-      ...(await md<MasterEquipment[]>`select id as "itemId", code, name, version, active, 'instrument' as kind, type, room_code as room from report.instrument_v1`),
+      // Read through the row as JSON: an older platform's view without the balance columns gives null, not an error.
+      ...(await md<MasterEquipment[]>`select id as "itemId", code, name, version, active, 'instrument' as kind, type, room_code as room,
+        to_jsonb(i) ->> 'readability' as readability, to_jsonb(i) ->> 'weight_unit' as "weightUnit" from report.instrument_v1 i`),
     ].sort((a, b) => a.code.localeCompare(b.code))),
     uses: (productId) => read(async () => {
       try {

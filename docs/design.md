@@ -89,7 +89,7 @@ answering) or **ok**.
   done since it was last undone), `read_at`, `data_as_of`, `target_reason` (0040), `undone_at` and `undo_reason` (0041,
   fix 30 Nov 2026: when the step was last undone, "Undo: weigh another lot", and the reason signed; every MMS weighing of
   the line made before `undone_at` is void: TrueBatch never takes it, MMS gives its material back to its lot and the
-  line is weighed again). `nominal_quantity` (0044, loop round 3, 1 Dec 2026): while the target is not known, the line's formula quantity for the batch before its lot's adjustment, in `unit`; MMS proposes a lot picked ahead only when it covers at least that. Dispensing ahead (1 Dec 2026): MMS publishes the lot it picked for a line before the batch
+  line is weighed again). `nominal_quantity` (0045, after `dispensing_rooms` 0044; loop round 3, 1 Dec 2026): while the target is not known, the line's formula quantity for the batch before its lot's adjustment, in `unit`; MMS proposes a lot picked ahead only when it covers at least that. Dispensing ahead (1 Dec 2026): MMS publishes the lot it picked for a line before the batch
   record has one (`report.dispense_lot_pick_v1`: `pick_id`, `batch_number`, `line_key`, the material, `lot_number`,
   `picked_by`, `picked_at`, `product`, `pick_reason`, `change_reason`), read through the MMS link (this product's rows,
   the batch number without case). For a weighing step whose target depends on its lot, not signed and with no lot yet,
