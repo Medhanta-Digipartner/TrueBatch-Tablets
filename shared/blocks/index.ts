@@ -35,7 +35,7 @@ import { deviceAssembly } from './device-assembly.js';
 import { punchDieCheck } from './punch-die-check.js';
 import { qaSample } from './qa-sample.js';
 import { sieveAnalysis } from './sieve-analysis.js';
-import { sieve } from './sieve.js';
+import { sieve, sieveV1 } from './sieve.js';
 import { sift } from './sift.js';
 import { sprayCoat } from './spray-coat.js';
 import { sugarCoat } from './sugar-coat.js';
@@ -68,7 +68,7 @@ export { asked, labelled } from './format.js';
 // In the order of a process: dispensing and preparation, granulation and blending, compression and its tests,
 // coating, then the steps of any stage.
 export const BLOCKS: readonly Block[] = [
-  weigh, charge, sift, binderSolution, coatingSuspension, dryMix, mix, mixToTarget, granulate, rollerCompact, hotMeltExtrusion, mill, dry, dryConstant, curing, sieve, lubricate,
+  weigh, charge, sift, binderSolution, coatingSuspension, dryMix, mix, mixToTarget, granulate, rollerCompact, hotMeltExtrusion, mill, dry, dryConstant, curing, sieveV1, sieve, lubricate,
   subBatchCombine, blendUniformity, densityFlow, sieveAnalysis, punchDieCheck, pressSetup, compressionRelease, compress, bilayerCompress,
   friability, disintegration, dissolution, dissolutionEr, uniformityByWeight, contentUniformity, labTests, coat, sprayCoat, sugarCoat, drugLayering, polishPrint, check, qaSample,
   stageYield, tabletReconciliation, lineClearance,
@@ -85,4 +85,9 @@ export const blocksFor = (packing: boolean) => BLOCKS.filter((b) => GENERAL_BLOC
 
 export function findBlock(ref: { id: string; version: number }): Block | undefined {
   return BLOCKS.find((b) => b.id === ref.id && b.version === ref.version);
+}
+
+/** The latest version of a block (loop round 5: Sieve or mill version 2); a new master step takes it. */
+export function latestBlock(id: string): Block | undefined {
+  return BLOCKS.filter((b) => b.id === id).reduce<Block | undefined>((a, b) => (a && a.version > b.version ? a : b), undefined);
 }

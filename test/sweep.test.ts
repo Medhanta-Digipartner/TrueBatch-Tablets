@@ -17,6 +17,8 @@ const weights = { meanLimit: { low: '95.0', high: '105.0', unit: 'mg' }, weightB
 const tensile = { tensileShape: 'flat round', tabletDiameter: '8.0 mm', wallThickness: '1.0 mm', tensileLimit: { low: '0.5', high: '3.0', unit: 'MPa' } };
 // Every setting of every block that has settings, optional ones too.
 const SETTINGS: Record<string, Step['settings']> = {
+  // Loop round 5: Sieve or mill version 2 (the master sets the screen size; version 1 has no setting).
+  'sieve@2': { screen: '2.0 mm' },
   weigh: { target: { formula: 'x', adjusted: true }, tolerance: '0.5', portion: 'Intragranular' },
   charge: { material: { formula: 'x' } },
   sift: { sieve: '40 mesh (425 µm)' },
@@ -118,17 +120,19 @@ function crashes(doc: MasterDoc, all: boolean): string[] {
 const header = { productItemId: 'p', productCode: 'P', productName: 'P', batchSize: '1000', coreWeightMg: '100.0', coatedWeightMg: '103.0', dispensingRooms: ['DSP-01'] };
 const formula = [{ key: 'x', materialItemId: 'm', code: 'M', name: 'M', mgPerTablet: '100.0', role: 'api', place: 'intragranular',
   adjust: { potency: { basis: 'as is', standardIs: 'anhydrous' }, overage: { percent: '2' } } }];
+/** The settings of a block: of its version where a later version changed them ("sieve@2"). */
+const settingsOf = (b: Block) => SETTINGS[`${b.id}@${b.version}`] ?? SETTINGS[b.id] ?? {};
 /** A small master of one block with all its settings set; a packing block after the bulk issue (its batch facts). */
 function using(b: Block): MasterDoc {
-  const step = (x: Block) => ({ key: x.id, block: { id: x.id, version: x.version }, checker: x.checker, settings: SETTINGS[x.id] ?? {} });
+  const step = (x: Block) => ({ key: x.id, block: { id: x.id, version: x.version }, checker: x.checker, settings: settingsOf(x) });
   const bulk = findBlock({ id: 'bulk-issue', version: 1 })!;
   const steps = b.packing && b.id !== bulk.id ? [step(bulk), step(b)] : [step(b)];
   return masterSchema.parse({ header, formula, stages: [{ key: 's', name: 'Stage', kind: 'normal', steps }], ...(b.packing ? { pack: pack({ gtin: GTIN, serialisation: true }) } : {}) });
 }
 
 describe('the sweep: no template crashes on any block or test master', () => {
-  it.each(BLOCKS.map((b) => [b.id, b] as const))('%s: all its settings set, its fields filled, required only or all, in two rounds', (id, b) => {
-    expect(Object.keys(SETTINGS[id] ?? {}).sort()).toEqual(b.settings.map((s) => s.name).sort());
+  it.each(BLOCKS.map((b) => [`${b.id} version ${b.version}`, b] as const))('%s: all its settings set, its fields filled, required only or all, in two rounds', (_id, b) => {
+    expect(Object.keys(settingsOf(b)).sort()).toEqual(b.settings.map((s) => s.name).sort());
     for (const all of [false, true]) expect(crashes(using(b), all)).toEqual([]);
     // Its limits and targets are of the kinds of the values they check (TB-01).
     expect(masterChecks(using(b)).filter((p) => /every reading would be refused/.test(p.message))).toEqual([]);

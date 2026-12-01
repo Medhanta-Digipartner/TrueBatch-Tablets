@@ -429,7 +429,25 @@ export function evaluate(doc: MasterDoc, events: readonly StepEvent[], key: Step
       const adjusted = typeof set === 'object' && 'adjusted' in set && set.adjusted === true;
       const portion = name === 'target' && typeof step.settings.portion === 'string' ? step.settings.portion : undefined;
       const again = line && !block.settings.find((x) => x.name === name)?.formulaField ? lineQuantity(doc, events, key, line, adjusted, values, [], portion, decimalsOf(toWeigh)) : undefined;
-      results[name!] = { ...(again?.ok && again.value === r.value ? again : r), toWeigh };
+      // Loop round 5 (Tablets TB260025 lubricate: "0.060 kg × 5.920 kg ÷ 5.940 kg = 0.060 kg" under the target 0.05980 kg):
+      // a target worked out by a calculation of the step (T15 re-scale) is worked again to the target's digits: its
+      // formula quantity written to them where that is exact, the result to them ("0.06000 kg × … = 0.05980 kg").
+      const calc = !block.settings.some((x) => x.name === name) ? block.calcs.find((x) => x.name === name) : undefined;
+      let redone: Extract<Stored, { ok: true }> | undefined;
+      if (calc) {
+        const own: Record<string, unknown> = { ...inputs };
+        for (const x of block.settings) {
+          const v = step.settings[x.name];
+          const q = results[x.name];
+          if (x.formulaField || !v || typeof v !== 'object' || !('formula' in v) || !q?.ok) continue;
+          const t = new Dec(q.value).toFixed(decimalsOf(toWeigh));
+          if (new Dec(t).eq(q.value)) own[x.name] = { value: t, unit: q.unit, reading: true };
+        }
+        const args = resolve(calc.args, own);
+        const done = args === MISSING ? undefined : store(callTemplate(calc.template, { ...(args as object), decimals: decimalsOf(toWeigh) }));
+        if (done?.ok && done.value === r.value) redone = done;
+      }
+      results[name!] = { ...(again?.ok && again.value === r.value ? again : redone ?? r), toWeigh };
     }
   }
   return results;
