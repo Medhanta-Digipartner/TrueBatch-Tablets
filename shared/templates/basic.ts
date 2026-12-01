@@ -22,6 +22,9 @@ export interface T1Input {
   /** a and b are means of these readings (lists of lists): both and the difference are shown as T7 shows a mean, at
    *  the readings' decimals + 1 ("400.0 mg − 240.0 mg = 160.0 mg"), not at the full value passed on. */
   readonly meansOf?: readonly (readonly Q[])[];
+  /** Loop round 3 (1 Dec 2026, count back "1500 g − 150 g = 1350.00 g"): a count or weight as written (issued less
+   *  returned): the difference at the decimals its two values were written with, never padded to the unit's. */
+  readonly asWritten?: boolean;
 }
 
 /** T1 Difference: a − b (gross − tare is the common case). Temperatures give a temperature difference. */
@@ -58,7 +61,7 @@ export function t1Difference(i: T1Input): Outcome {
       const md = i.decimals ?? Math.max(...typed.map(decimalsOf)) + 1;
       return { ok: true, value, unit, shown: `${show(a.v, unit, md)} − ${show(b.v, unit, md)} = ${show(value, unit, md)}`, ...checkOf(value, unit, i.limit) };
     }
-    const dp = i.decimals ?? Math.max(defaultDecimals(unit), Math.min(written, 6), 0);
+    const dp = i.decimals ?? (i.asWritten && a.unit.symbol === unit && b.unit.symbol === unit ? Math.min(written, 6) : Math.max(defaultDecimals(unit), Math.min(written, 6), 0));
     return { ok: true, value, unit, shown: `${a.text} − ${b.text} = ${show(value, unit, dp)}`, ...checkOf(value, unit, i.limit) };
   });
 }

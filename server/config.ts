@@ -53,6 +53,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, product: Produc
     QMS_DATABASE_URL: env.QMS_DATABASE_URL || env.ASSURE_DATABASE_URL });
 }
 
+/**
+ * Loop round 3 (1 Dec 2026): the links to the other TrueBatch products' material_use_v1 (server/links.ts siblings), by
+ * product, from <PRODUCT>_DATABASE_URL as the platform writes each link (this product's own database is not one).
+ */
+export const siblingUrls = (env: NodeJS.ProcessEnv, product: Product, names: readonly string[]): Record<string, string> =>
+  Object.fromEntries(names.filter((p) => p !== product.id).map((p) => [p, env[`${p.toUpperCase()}_DATABASE_URL`]?.trim() ?? '']).filter(([, u]) => u));
+
 /** Each optional link's database URL from the config (start.ts connects only the set ones); unset = link off. */
 export const linkUrls = (c: Config): Record<Provider, string | undefined> => ({
   deviations: c.DEVIATIONS_DATABASE_URL, qms: c.QMS_DATABASE_URL, logbook: c.LOGBOOK_DATABASE_URL, mms: c.MMS_DATABASE_URL,
