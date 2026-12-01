@@ -6,7 +6,7 @@
 import { findBlock, type Block } from '../blocks/index.js';
 import { Dec, NOT_BY_MASS, c1WithinLimits, findUnit, t10Compensating, t11SaltFactor, t2Total, t8BatchScaling, type Q } from '../templates/index.js';
 import { decimalsOf } from '../templates/core.js';
-import { evaluate, limitInReadingUnit, lineField, lineQuantity, QUANTITY } from '../engine/values.js';
+import { evaluate, limitInReadingUnit, lineField, lineQuantity, QUANTITY, type Stored } from '../engine/values.js';
 import { materialLines, PER_TABLET_HEADERS, type Answer, type FormulaLine, type Limit, type MasterDoc, type SettingValue } from './schema.js';
 import { packingChecks } from './packing.js';
 import { neededKind, unitKindProblem, what as kindWords } from './kinds.js';
@@ -37,7 +37,7 @@ const HERE = { stage: 0, sub: 1, step: 0, round: 1 };
 export function masterChecks(doc: MasterDoc): Problem[] {
   const out: Problem[] = [];
   const error = (path: string, message: string, rule?: string) => out.push({ level: 'error', path, message, ...(rule ? { rule } : {}) });
-  const warn = (path: string, message: string) => out.push({ level: 'warning', path, message });
+  const warn = (path: string, message: string, rule?: string) => out.push({ level: 'warning', path, message, ...(rule ? { rule } : {}) });
   const twice = (keys: string[], path: string) => keys.forEach((k, i) => keys.indexOf(k) !== i && error(`${path}[${i}]`, `The key ${k} is used twice`));
 
   // A packing master (it has a pack) has its own checks instead of the formula and calculation checks.
@@ -153,6 +153,10 @@ export function masterChecks(doc: MasterDoc): Problem[] {
       // A calculation that needs no recorded value is worked out now (e.g. a liquid make-up, T17): a refusal must be fixed.
       const now = evaluate(doc, [], { stage: si, sub: 1, step: ti, round: 1 }, {});
       for (const c of block.calcs) { const r = now[c.name]; if (r && !r.ok) error(p, `${c.label}: ${r.message}`); }
+      // TB-13 (loop round 4, 1 Dec 2026): the formula's solvent line of a binder solution or coating suspension against the
+      // solvent the step works out (T17): the line is dispensed and printed, the step asks for the make-up, so they agree.
+      const solventWarning = solventLineProblem(doc, si, ti, now.makeUp);
+      if (solventWarning) warn(p, solventWarning, 'TB-13');
       if (st.flow.kind === 'repeat-until') {
         if (!st.flow.maxRounds) error(`${p}.flow`, 'A repeat-until step needs the most rounds allowed');
         const stop = st.flow.stop ?? block.stop;
@@ -389,6 +393,32 @@ function uniformityChecks(doc: MasterDoc, error: (path: string, message: string,
   }));
 }
 
+/**
+ * The solvent line of the formula (same place and tablet layer as the dissolved material) against the solvent a binder
+ * solution or coating suspension step works out from its make-up; a message when they differ by more than the step's
+ * tolerance (0.5 % when none). Only when one such step and one such line exist, outside a sub-batch stage.
+ */
+function solventLineProblem(doc: MasterDoc, si: number, ti: number, made: Stored | undefined): string | undefined {
+  const st = doc.stages[si]!.steps[ti]!;
+  const place = st.block.id === 'binder-solution' ? 'binder' : st.block.id === 'coating-suspension' ? 'coating' : undefined;
+  if (!place || !made?.ok || doc.stages[si]!.kind === 'sub-batch') return undefined;
+  const layerOf = (t: typeof st) => { const v = t.settings[place === 'binder' ? 'binder' : 'powder']; return typeof v === 'object' && 'formula' in v ? doc.formula.find((l) => l.key === v.formula)?.layer : undefined; };
+  const layer = layerOf(st);
+  const steps = doc.stages.flatMap((x) => x.steps).filter((t) => t.block.id === st.block.id && layerOf(t) === layer);
+  const lines = doc.formula.filter((l) => l.role === 'solvent' && l.place === place && l.layer === layer);
+  const line = lines[0];
+  if (steps.length !== 1 || lines.length !== 1 || !line || !DECIMAL.test(line.mgPerTablet)) return undefined;
+  const q = lineQuantity(doc, [], HERE, line, false, {});
+  if (!q.ok || q.unit !== made.unit) return undefined;
+  const formulaQ = new Dec(q.value), makeUp = new Dec(made.value);
+  const tolText = typeof st.settings.tolerance === 'string' && DECIMAL.test(st.settings.tolerance) ? st.settings.tolerance : '0.5';
+  const tol = new Dec(tolText);
+  if (makeUp.isZero() || !off(formulaQ, makeUp).gt(tol)) return undefined;
+  const mg = makeUp.times(findUnit(made.unit)!.factor).times(1000).div(doc.header.batchSize).toFixed(Math.max(decimalsOf(line.mgPerTablet), 1), Dec.ROUND_HALF_UP);
+  const at = (v: Dec) => `${v.toFixed(3, Dec.ROUND_HALF_UP)} ${made.unit}`;
+  return `The formula gives ${line.name} ${line.mgPerTablet} mg per tablet = ${at(formulaQ)} per batch, but step ${st.key} makes up the ${place === 'binder' ? 'binder solution' : 'coating suspension'} with ${at(makeUp)} at ${String(st.settings.targetSolids)} solids (${off(formulaQ, makeUp).toFixed(1, Dec.ROUND_HALF_UP)} % apart, more than its ± ${tolText} %). The floor adds the step's ${at(makeUp)}: correct the formula line to ${mg} mg per tablet, or the target solids if the formula is right`;
+}
+
 const quantityOf = (text: string | undefined) => { const m = QUANTITY.exec(text ?? ''); const u = m && findUnit(m[3] ?? ''); return m && u ? { v: new Dec(m[1]!), u, text: text! } : undefined; };
 const isMass = (text: string) => quantityOf(text)?.u.kind === 'mass';
 const off = (a: Dec, b: Dec) => a.minus(b).abs().div(b).times(100);
@@ -426,7 +456,9 @@ function formulaSums(doc: MasterDoc, error: (path: string, message: string) => v
 // salt unit, negative filler, IU or CFU as a mass) come from the templates through the formula checks above. These
 // warnings need an answer, kept in the master document under their key; the answer counts while the warning reads the
 // same as when it was answered.
-const SALT_WORD = /\b(hydrochloride|hcl|hydrobromide|sodium|potassium|calcium|magnesium|zinc|maleate|fumarate|hemifumarate|succinate|tartrate|besylate|besilate|mesylate|mesilate|citrate|phosphate|sulfate|sulphate|acetate|bromide|chloride|nitrate|lactate|gluconate|tosylate|oxalate|malate|carbonate|oxide)\b/i;
+// A salt name may carry a count prefix (loop round 4, 1 Dec 2026: cetirizine dihydrochloride, disodium, hemisulfate,
+// bisulfate); a prefix alone or another word (dihydrate, dioxide) is not a salt.
+const SALT_WORD = /\b(?:(?:di|mono|tri|tetra|hemi|sesqui|bi)?(?:hydrochloride|hcl|hydrobromide|sodium|potassium|calcium|magnesium|maleate|fumarate|succinate|tartrate|besylate|besilate|mesylate|mesilate|citrate|phosphate|sulfate|sulphate|acetate|bromide|chloride|nitrate|lactate|gluconate|tosylate|oxalate|malate)|zinc|carbonate|oxide)\b/i;
 const HERBAL = /\b(extracts?|herbs?|herbal|botanical|churna|tincture|oleoresin)\b|\b(leaf|leaves|roots?|rhizomes?|bark|seeds?|fruits?|flowers?)\s+powder\b/i;
 const WET = /\b(wet|cake|damp|solvent-wet)\b/i;
 const AID = /\b(polyethylene(?!\s*(glycol|oxide))|camphor|menthol|thymol|ammonium (bi)?carbonate|processing aid)\b/i;
