@@ -210,6 +210,18 @@ describe('calculation checks', () => {
       .toEqual({ ok: false, message: 'The weight-variation method is not allowed for sugar-coated tablets: only uncoated and film-coated tablets may use it. Test content uniformity on individual units' });
   });
 
+  it('TB-14 (loop round 3, found by Capsules): weight variation is refused at master time when the drug is under 25 mg or 25 % of the tablet', () => {
+    const ubw = (coating: string, labelClaim: unknown): Change => (d) => {
+      d.stages[2]!.steps.splice(1, 0, { key: 'uniformity', block: { id: 'uniformity-by-weight', version: 1 }, checker: true, waitForCheck: false, critical: false,
+        settings: { coating, labelClaim } as never, flow: { kind: 'none' } });
+    };
+    // 30 mg in the 257.5 mg film-coated tablet: 11.7 %; 20 mg uncoated in the 250.0 mg core: 8.0 %.
+    expect(errors(ubw('film-coated', '30 mg'))).toEqual(['error TB-14 stages[2].steps[1].settings.labelClaim: Uniformity by weight variation is not allowed here: it needs at least 25 mg of drug making up at least 25 % of the tablet (Ph. Eur. 2.9.40, USP <905>); here 30 mg in 257.5 mg (11.7 %). Use content uniformity on individual tablets instead']);
+    expect(errors(ubw('uncoated', '20 mg'))[0]).toMatch(/here 20 mg in 250\.0 mg \(8\.0 %\)/);
+    expect(errors(ubw('uncoated', '62.5 mg'))).toEqual([]);
+    expect(errors(ubw('film-coated', '100 mg'))).toEqual([]);
+  });
+
   it('calculation check ⛔ a liquid make-up the templates refuse is shown on its step before any batch (T17)', () => {
     const solution = (targetSolids: string): Change => (d) => {
       d.stages[0]!.steps[1] = { key: 'stir', block: { id: 'binder-solution', version: 1 }, checker: true, waitForCheck: false, critical: false, flow: { kind: 'none' },

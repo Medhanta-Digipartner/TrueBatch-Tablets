@@ -42,7 +42,7 @@ export function masterChecks(doc: MasterDoc): Problem[] {
 
   // A packing master (it has a pack) has its own checks instead of the formula and calculation checks.
   if (doc.pack) out.push(...packingChecks(doc));
-  else formulaChecks(doc, out, error);
+  else { formulaChecks(doc, out, error); uniformityChecks(doc, error); }
 
   twice(doc.stages.map((s) => s.key), 'stages');
   // TB-11: a master that weighs names the rooms its materials are weighed in (its balances are offered there).
@@ -364,6 +364,31 @@ function adjustedStep(doc: MasterDoc, key: string): { at: number; where: string 
   return undefined;
 }
 const nominal = (l: FormulaLine) => (l.adjust?.content?.resultType === 'percent of theoretical' ? SAMPLE.assay : l.adjust?.content?.nominalContent ?? SAMPLE.assay);
+/**
+ * TB-14, loop round 3 (found by Capsules, B5): weight variation needs at least 25 mg of drug making up at least 25 % of
+ * the tablet (Ph. Eur. 2.9.40, USP <905>), the rule T14 applies on the floor; said at master time, before a master no
+ * batch can sign. The tablet: the core, or the film-coated tablet when the master gives its weight.
+ */
+function uniformityChecks(doc: MasterDoc, error: (path: string, message: string, rule?: string) => void): void {
+  doc.stages.forEach((st, si) => st.steps.forEach((t, ti) => {
+    if (t.block.id !== 'uniformity-by-weight') return;
+    const v = t.settings.labelClaim;
+    const line = v && typeof v === 'object' && 'formula' in v ? doc.formula.find((l) => l.key === v.formula) : undefined;
+    const unit = t.settings.coating === 'film-coated' && doc.header.coatedWeightMg ? doc.header.coatedWeightMg : doc.header.coreWeightMg;
+    const units = [{ name: '', claim: typeof v === 'string' ? v : line?.labelClaim, weight: unit },
+      ...(line ? (doc.header.otherStrengths ?? []).map((s) => ({ name: ` (${s.name})`, claim: s.labelClaim, weight: s.coreWeightMg })) : [])];
+    for (const s of units) {
+      const q = quantityOf(s.claim);
+      if (!q || q.u.kind !== 'mass' || !s.weight || !new Dec(s.weight).isPositive()) continue;
+      const mg = q.v.times(q.u.factor).times(1000);
+      const share = mg.div(s.weight).times(100);
+      if (mg.lt(25) || share.lt(25)) {
+        error(`stages[${si}].steps[${ti}].settings.labelClaim`, `Uniformity by weight variation is not allowed here${s.name}: it needs at least 25 mg of drug making up at least 25 % of the tablet (Ph. Eur. 2.9.40, USP <905>); here ${s.claim} in ${s.weight} mg (${share.toFixed(1, Dec.ROUND_HALF_UP)} %). Use content uniformity on individual tablets instead`, 'TB-14');
+      }
+    }
+  }));
+}
+
 const quantityOf = (text: string | undefined) => { const m = QUANTITY.exec(text ?? ''); const u = m && findUnit(m[3] ?? ''); return m && u ? { v: new Dec(m[1]!), u, text: text! } : undefined; };
 const isMass = (text: string) => quantityOf(text)?.u.kind === 'mass';
 const off = (a: Dec, b: Dec) => a.minus(b).abs().div(b).times(100);
@@ -404,7 +429,7 @@ function formulaSums(doc: MasterDoc, error: (path: string, message: string) => v
 const SALT_WORD = /\b(hydrochloride|hcl|hydrobromide|sodium|potassium|calcium|magnesium|zinc|maleate|fumarate|hemifumarate|succinate|tartrate|besylate|besilate|mesylate|mesilate|citrate|phosphate|sulfate|sulphate|acetate|bromide|chloride|nitrate|lactate|gluconate|tosylate|oxalate|malate|carbonate|oxide)\b/i;
 const HERBAL = /\b(extracts?|herbs?|herbal|botanical|churna|tincture|oleoresin)\b|\b(leaf|leaves|roots?|rhizomes?|bark|seeds?|fruits?|flowers?)\s+powder\b/i;
 const WET = /\b(wet|cake|damp|solvent-wet)\b/i;
-const AID = /\b(polyethylene|camphor|menthol|thymol|ammonium (bi)?carbonate|processing aid)\b/i;
+const AID = /\b(polyethylene(?!\s*(glycol|oxide))|camphor|menthol|thymol|ammonium (bi)?carbonate|processing aid)\b/i;
 const SIZE = /\b(d\s?\(?0?\.?[159]0?\)?|d10|d50|d90|dv\d+|particle size|surface area|polymorph|crystal form)\b/i;
 const RATIO = /\d+(\.\d+)?\s*(:\s*\d+(\.\d+)?|%(\s*w\/w)?)/;
 
