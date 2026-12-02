@@ -215,6 +215,8 @@ td.small { overflow-wrap: anywhere; min-width: 16em; }
 .formula-table th { white-space: normal; vertical-align: bottom; line-height: 1.25; }
 .formula-table input.dec { width: 5em !important; }
 .formula-table select[aria-label^='Role'] { max-width: 10.5em; }
+/* Screen round part 3 (D6): "Solvent (removed)" shown whole at 1366 px (it needs about 182 px). */
+.formula-table select[aria-label^='Role'] { max-width: none; min-width: 12em; }
 .formula-table select[aria-label^='Place'], .formula-table select[aria-label^='Tablet layer'] { max-width: 9.5em; }
 .formula-table td .link { overflow-wrap: anywhere; max-width: 9em; }
 .formula-table :is(td, th):first-child { position: sticky; left: 0; z-index: 1; background: var(--card); }

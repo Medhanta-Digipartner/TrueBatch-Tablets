@@ -7,7 +7,7 @@ import { lineQuantity } from '../../../shared/engine/index.js';
 import { Dec, t2Total } from '../../../shared/templates/index.js';
 import { lineUse, sharedMaterial, type FormulaLine, type MasterDoc } from '../../../shared/master/schema.js';
 import { AnswerBox, type OnAnswer } from './CheckPanel.js';
-import { grouped, move, newKey, qtyText, removedWords, withoutLine } from './model.js';
+import { grouped, lineWords, move, newKey, qtyText, withoutLine } from './model.js';
 import { Decimal, Order, Picker } from './ui.js';
 
 type Adjust = NonNullable<FormulaLine['adjust']>;
@@ -51,7 +51,7 @@ export function FormulaTable({ doc, onChange, md, masters, selected, onSelect, p
                       {sharedMaterial(doc, l) && (() => {
                         // Round 4: two lines of one material: each says which use it is ("binder"), after master data's name.
                         const base = md.materials.find((m) => m.itemId === l.materialItemId)?.name ?? l.name;
-                        return <input aria-label={`Use of ${l.code} (line ${i + 1})`} placeholder="which use, e.g. binder" maxLength={80} value={lineUse(l.name, base)}
+                        return <input aria-label={`Use of ${l.code} (line ${i + 1})`} placeholder="e.g. binder" title="Which use of this material: e.g. binder" maxLength={80} value={lineUse(l.name, base)}
                           onClick={(e) => e.stopPropagation()} onChange={(e) => put(i, { ...l, name: e.target.value.trim() ? `${base} (${e.target.value})` : base })} />;
                       })()}</td>
                     <td><Decimal label={`mg per tablet of ${l.name}`} value={l.mgPerTablet} onChange={(v) => put(i, { ...l, mgPerTablet: v })} /></td>
@@ -124,7 +124,7 @@ function Ratios({ doc, onChange }: { doc: MasterDoc; onChange: (d: MasterDoc) =>
 function StaleOption({ value, keys, doc }: { value?: string; keys: string[]; doc: MasterDoc }) {
   if (!value || keys.includes(value)) return null;
   const l = doc.formula.find((x) => x.key === value);
-  return <option value={value}>{l ? `${l.name} (not a choice here)` : removedWords(value)}</option>;
+  return <option value={value}>{l ? `${l.name} (not a choice here)` : lineWords(doc, value)}</option>;
 }
 
 function Total({ label, value, target, what }: { label: string; value: Dec | null; target: Dec | null; what: string }) {
@@ -249,7 +249,7 @@ function AdjustPanel({ doc, line, onChange, problems, onAnswer }: { doc: MasterD
           {stale.map((k) => {
             const o = doc.formula.find((x) => x.key === k);
             return <label key={`stale-${k}`} className="check"><input type="checkbox" checked onChange={() => put({ ...a, compensates: a.compensates?.filter((x) => x !== k) })} />
-              {line.name} makes up for the adjusted quantity of {o?.name ?? k} <span className="error small">({o ? (o.key === line.key ? 'this line itself' : 'not adjusted') : 'removed line'}: untick it)</span></label>;
+              {line.name} makes up for the adjusted quantity of {o?.name ?? doc.removed?.[`line:${k}`] ?? k} <span className="error small">({o ? (o.key === line.key ? 'this line itself' : 'not adjusted') : 'removed line'}: untick it)</span></label>;
           })}
           {!!a.compensates?.length && <label>Share of the excess with other fillers (parts, e.g. 60 of 60 : 40; empty: this filler alone)<Decimal label="Filler share" placeholder="alone" value={a.ratio}
             onChange={(v) => put({ ...a, ratio: v || undefined })} /></label>}

@@ -40,10 +40,10 @@ describe('fix S5: references by key', () => {
     const { si, ti } = at(out, 'granulation', 'charge-api');
     expect(out.stages[si]!.steps[ti]!.settings.material).toEqual({ formula: 'api' });
     const m = messages(out).join('\n');
-    expect(m).toContain('api (removed) is no longer in the formula: pick another material, or remove this step');
-    expect(m).toMatch(/Target quantity: api \(removed\) is no longer in the formula: pick another quantity/);
+    expect(m).toContain('Examplol (removed) is no longer in the formula: pick another material, or remove this step');
+    expect(m).toMatch(/Target quantity: Examplol \(removed\) is no longer in the formula: pick another quantity/);
     expect(m).not.toMatch(/No (other )?formula line|to compensate/);
-    expect(stepTitle(out, out.stages[si]!.steps[ti]!)).toBe('Charge a material: api (removed)');
+    expect(stepTitle(out, out.stages[si]!.steps[ti]!)).toBe('Charge a material: Examplol (removed)');
   });
 
   it('S2: a stale filler tick shows ticked as "(removed line)" in the adjustment panel and can be cleared; the check says so by name', () => {
@@ -67,7 +67,7 @@ describe('fix S5: references by key', () => {
     expect(Object.keys(out.answers ?? {})).toEqual(['order/coating/coat']);
     const m = messages(out).join('\n');
     expect(m).not.toMatch(/is not an earlier stage/);
-    expect(m).toContain('compression (removed) › compress › meanWeight is no longer in the master: pick another value');
+    expect(m).toContain('Compression (removed) › Compress with periodic checks › meanWeight is no longer in the master: pick another value');
   });
 
   it('removing a step clears an order rule that names it and its answers; a later step that reads it is named', () => {
@@ -80,14 +80,14 @@ describe('fix S5: references by key', () => {
     expect(out.answers).toBeUndefined();
     const c = at(out, 'compression');
     const gone = withoutStep(out, c.si, at(out, 'compression', 'compress').ti);
-    expect(messages(gone)).toContain('stages[3].steps[0].settings.coreWeight: Compression › compress (removed) › meanWeight is no longer in the master: pick another value');
+    expect(messages(gone)).toContain('stages[3].steps[0].settings.coreWeight: Compression › Compress with periodic checks (removed) › meanWeight is no longer in the master: pick another value');
   });
 
   it('removing a packing material leaves its issue and reconciliation steps, named by the check', () => {
     const d = packing();
     const out = withoutPackMaterial(d, d.pack!.materials.findIndex((m) => m.key === 'leaflet'));
     expect(out.pack!.materials.map((m) => m.key)).toEqual(['foil', 'pvc', 'carton']);
-    expect(messages(out).join('\n')).toContain('leaflet (removed) is no longer a packing material: pick another material, or remove this step');
+    expect(messages(out).join('\n')).toContain('Leaflet (removed) is no longer a packing material: pick another material, or remove this step');
   });
 
   it('a stale key shows in the step settings as "(removed)", so it can be re-pointed', () => {
@@ -95,13 +95,13 @@ describe('fix S5: references by key', () => {
     const { si, ti } = at(d, 'granulation', 'charge-api');
     const out = withoutLine(d, 0);
     const html = renderToStaticMarkup(createElement(StepSettings, { doc: out, si, ti, onChange: () => {} }));
-    expect(html).toMatch(/<option value="api" selected="">api \(removed\)<\/option>/);
+    expect(html).toMatch(/<option value="api" selected="">Examplol \(removed\)<\/option>/);
     const w = at(out, 'granulation', 'weigh-api');
-    expect(renderToStaticMarkup(createElement(StepSettings, { doc: out, si, ti: w.ti, onChange: () => {} }))).toMatch(/<option value="fa:api" selected="">api \(removed\)<\/option>/);
+    expect(renderToStaticMarkup(createElement(StepSettings, { doc: out, si, ti: w.ti, onChange: () => {} }))).toMatch(/<option value="fa:api" selected="">Examplol \(removed\)<\/option>/);
     const c = at(d, 'coating', 'coat');
     const noCompress = withoutStep(d, at(d, 'compression').si, at(d, 'compression', 'compress').ti);
     expect(renderToStaticMarkup(createElement(StepSettings, { doc: noCompress, si: c.si, ti: c.ti, onChange: () => {} })))
-      .toContain('Compression › compress (removed) › meanWeight</option>');
+      .toContain('Compression › Compress with periodic checks (removed) › meanWeight</option>');
   });
 
   it('D5: messages name steps and materials, never a key; an answer given to the earlier wording still counts', () => {

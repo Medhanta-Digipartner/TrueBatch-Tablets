@@ -4,10 +4,11 @@
  */
 import { centreDecimalsOf, convert, Dec, decimalsOf, findUnit, roundedText, type Outcome, type Q, type ResultValue } from '../templates/index.js';
 import { findBlock, type Block, type BlockField } from '../blocks/index.js';
-import type { FormulaLine, Limit, MasterDoc, Pack, SettingValue, Step } from '../master/schema.js';
+import { goneWords, type FormulaLine, type Limit, type MasterDoc, type Pack, type SettingValue, type Step } from '../master/schema.js';
 import { callTemplate } from './templates.js';
 import { keyId, type StepEvent, type StepKey } from './state.js';
 import type { Source } from './links.js';
+import { stepPlace } from './batch.js';
 
 /** A recorded value: a number with its unit, a list of them, a text (yes/no, choice, lot, time) or a picked item (with its type, room and the room's area). */
 export type Value = { value: string; unit: string } | { value: string; unit: string }[] | string
@@ -274,28 +275,46 @@ export function lineQuantity(doc: MasterDoc, events: readonly StepEvent[], here:
     }
   }
   if (a?.overage && q.ok) next(callTemplate('T16', { ...dec, quantity: exact(q.value, q.unit), overagePercent: a.overage.percent, maxOveragePercent: a.overage.maxPercent, unit: 'kg' }));
+  let plainNote = '';
   if (a?.compensates?.length && q.ok) {
-    const others = a.compensates.map((k) => ({ k, l: doc.formula.find((f) => f.key === k), r: recordedAdjusted(doc, events, here, k, uses) }));
-    const missing = others.find((o) => !o.r?.ok);
-    if (missing) return { ok: false, message: `Weigh ${missing.l?.name ?? missing.k} first: ${line.name} compensates its adjusted quantity` };
-    // Several fillers share the excess in a ratio (T10): every filler that compensates the same lines and has a ratio.
-    const mates = a.ratio === undefined ? [line] : doc.formula.filter((f) => f.key === line.key || (f.adjust?.ratio !== undefined && f.adjust.compensates?.join() === a.compensates!.join()));
-    const fillers = mates.map((f) => { const r = f.key === line.key ? q : store(perBatch(f.mgPerTablet, doc)); return { f, r }; });
-    if (fillers.some((x) => !x.r.ok)) return { ok: false, message: `The quantity of a filler sharing the excess with ${line.name} cannot be worked out` };
-    const t10 = callTemplate('T10', { ...dec, fillers: fillers.map((x) => ({ name: x.f.name, standard: exact((x.r as { value: string }).value, (x.r as { unit: string }).unit), ...(a.ratio === undefined ? {} : { ratio: x.f.adjust!.ratio ?? a.ratio }) })), unit: 'kg',
-      adjusted: others.map((o) => ({ name: o.l?.name ?? o.k, standard: perBatchQ(doc, o.l), adjusted: asQ(o.r!) })) });
-    // This line's own share: the filler list is in the order of the formula; T10's total is the first filler's, so take ours.
-    if (t10.ok && a.rangePercent !== undefined) {
-      const mine = mates.length > 1 ? (t10 as unknown as { fillers: { value: Dec }[] }).fillers[mates.findIndex((f) => f.key === line.key)]!.value : new Dec(t10.value);
-      const std = fillers.find((x) => x.f.key === line.key)!.r as { value: string; unit: string };
-      const low = new Dec(std.value).times(new Dec(100).minus(a.rangePercent)).div(100);
-      const high = new Dec(std.value).times(new Dec(100).plus(a.rangePercent)).div(100);
-      if (mine.lt(low) || mine.gt(high)) return { ok: false, message: `${line.name} would be ${mine.toFixed(3)} kg, outside the formula range of ± ${a.rangePercent} % of ${new Dec(std.value).toFixed(3)} kg (${low.toFixed(3)} to ${high.toFixed(3)} kg): the range limits the compensation, it is not for the operator to choose within. Raise a deviation` };
+    // Screen round part 3 (2 Dec 2026, TB260030 BUG S3): a compensated line that no step takes the adjusted quantity of
+    // (weighed at its plain formula quantity) goes into the batch at its standard quantity: its excess is 0 (T10 makes
+    // up for adjusted − standard, to keep the batch weight), so the filler never waits for it; the reason is shown.
+    const all = a.compensates.map((k) => ({ k, l: doc.formula.find((f) => f.key === k), at: adjustedSteps(doc, k) }));
+    const plain = all.filter((o) => !o.at.length);
+    if (plain.length) {
+      const names = plain.map((o) => o.l?.name ?? goneWords(doc, 'line', o.k)).join(' and ');
+      plainNote = `${names} ${plain.length > 1 ? 'are' : 'is'} weighed at the formula quantity, not adjusted for the lot (no step takes the adjusted quantity): ${line.name} makes up for nothing of ${plain.length > 1 ? 'them' : 'it'}`;
     }
-    if (t10.ok && mates.length > 1) {
-      const mine = (t10 as unknown as { fillers: { value: Dec }[] }).fillers[mates.findIndex((f) => f.key === line.key)]!;
-      next({ ...t10, value: mine.value, shown: t10.shown } as Outcome<object>);
-    } else next(t10);
+    const others = all.filter((o) => o.at.length).map((o) => ({ ...o, r: recordedAdjusted(doc, events, here, o.k, uses) }));
+    const missing = others.find((o) => !o.r?.ok);
+    if (missing) {
+      const where = missing.at.map((x) => stepPlace(doc, { stage: x.stage, sub: x.stage === here.stage ? here.sub : 1, step: x.step, round: 1 })).join(' or ');
+      const name = missing.l?.name ?? missing.k;
+      return { ok: false, message: missing.r
+        ? `${line.name} compensates the adjusted quantity of ${name}, which is not worked out yet in ${where}: ${(missing.r as { message: string }).message}`
+        : `Weigh ${name} first (${where}): ${line.name} compensates its adjusted quantity` };
+    }
+    if (others.length) {
+      // Several fillers share the excess in a ratio (T10): every filler that compensates the same lines and has a ratio.
+      const mates = a.ratio === undefined ? [line] : doc.formula.filter((f) => f.key === line.key || (f.adjust?.ratio !== undefined && f.adjust.compensates?.join() === a.compensates!.join()));
+      const fillers = mates.map((f) => { const r = f.key === line.key ? q : store(perBatch(f.mgPerTablet, doc)); return { f, r }; });
+      if (fillers.some((x) => !x.r.ok)) return { ok: false, message: `The quantity of a filler sharing the excess with ${line.name} cannot be worked out` };
+      const t10 = callTemplate('T10', { ...dec, fillers: fillers.map((x) => ({ name: x.f.name, standard: exact((x.r as { value: string }).value, (x.r as { unit: string }).unit), ...(a.ratio === undefined ? {} : { ratio: x.f.adjust!.ratio ?? a.ratio }) })), unit: 'kg',
+        adjusted: others.map((o) => ({ name: o.l?.name ?? o.k, standard: perBatchQ(doc, o.l), adjusted: asQ(o.r!) })) });
+      // This line's own share: the filler list is in the order of the formula; T10's total is the first filler's, so take ours.
+      if (t10.ok && a.rangePercent !== undefined) {
+        const mine = mates.length > 1 ? (t10 as unknown as { fillers: { value: Dec }[] }).fillers[mates.findIndex((f) => f.key === line.key)]!.value : new Dec(t10.value);
+        const std = fillers.find((x) => x.f.key === line.key)!.r as { value: string; unit: string };
+        const low = new Dec(std.value).times(new Dec(100).minus(a.rangePercent)).div(100);
+        const high = new Dec(std.value).times(new Dec(100).plus(a.rangePercent)).div(100);
+        if (mine.lt(low) || mine.gt(high)) return { ok: false, message: `${line.name} would be ${mine.toFixed(3)} kg, outside the formula range of ± ${a.rangePercent} % of ${new Dec(std.value).toFixed(3)} kg (${low.toFixed(3)} to ${high.toFixed(3)} kg): the range limits the compensation, it is not for the operator to choose within. Raise a deviation` };
+      }
+      if (t10.ok && mates.length > 1) {
+        const mine = (t10 as unknown as { fillers: { value: Dec }[] }).fillers[mates.findIndex((f) => f.key === line.key)]!;
+        next({ ...t10, value: mine.value, shown: t10.shown } as Outcome<object>);
+      } else next(t10);
+    }
   }
   // T19: the quantity is split into portions; this step weighs the named one.
   if (portion !== undefined && line.portions && q.ok) {
@@ -306,7 +325,14 @@ export function lineQuantity(doc: MasterDoc, events: readonly StepEvent[], here:
     next({ ok: true, value: mine.value, unit: r.unit, shown: `${portion}: ${r.shown}` } as Outcome<object>);
   }
   const r = store(q);
-  return r.ok && shown.length ? { ...r, shown: [...shown, r.shown].join('; then ') } : r;
+  const all = r.ok && shown.length ? { ...r, shown: [...shown, r.shown].join('; then ') } : r;
+  return all.ok && plainNote ? { ...all, shown: `${all.shown} (${plainNote})` } : all;
+}
+
+/** The steps that take a formula line's adjusted quantity (a setting naming the line, "adjusted for the lot"). */
+export function adjustedSteps(doc: MasterDoc, lineKey: string): { stage: number; step: number }[] {
+  return doc.stages.flatMap((s, si) => s.steps.flatMap((t, ti) => (Object.values(t.settings)
+    .some((v) => typeof v === 'object' && v !== null && 'formula' in v && v.formula === lineKey && v.adjusted) ? [{ stage: si, step: ti }] : [])));
 }
 const perBatchQ = (doc: MasterDoc, l: FormulaLine | undefined) => {
   const r = l ? store(perBatch(l.mgPerTablet, doc)) : undefined;

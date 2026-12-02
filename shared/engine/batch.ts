@@ -3,7 +3,7 @@
  * the event log is the single source of truth.
  */
 import { findBlock, labelled, asked, type Block } from '../blocks/index.js';
-import { materialLines, type MasterDoc, type Step } from '../master/schema.js';
+import { goneWords, materialLines, type MasterDoc, type Step } from '../master/schema.js';
 import { keyId, sinceUndo, stepState, type EventKind, type State, type StepEvent, type StepKey } from './state.js';
 import { c1WithinLimits, convert, Dec, findUnit } from '../templates/index.js';
 import { currentValues, sameValue, durationId, durations, evaluate, failed, headerValue, inputChanges, refValue, type Current } from './values.js';
@@ -42,7 +42,7 @@ export function stepTitle(doc: MasterDoc, st: Step): string {
   const m = line && materialLines(doc).find((l) => l.key === line.formula);
   if (m && block?.title) return block.title.replace('{material}', `${m.name} (${m.code})`);
   // Fix S5 (D5): a material no longer in the master reads as its key and "(removed)" (the master check names it).
-  const what = line ? m?.name ?? `${line.formula} (removed)` : typeof st.settings.what === 'string' ? st.settings.what : undefined;
+  const what = line ? m?.name ?? goneWords(doc, 'line', line.formula) : typeof st.settings.what === 'string' ? st.settings.what : undefined;
   // A pack without a leaflet has its cartons checked, not a leaflet (owner, 17 Nov 2026).
   if (block?.id === 'carton-check' && doc.pack && !doc.pack.materials.some((x) => x.kind === 'leaflet')) return 'Carton check';
   return [block?.name ?? st.key, what].filter(Boolean).join(': ');
@@ -110,8 +110,8 @@ export function refWords(doc: MasterDoc, ref: string): string {
   const b = t && findBlock(t.block);
   const what = b && [...b.fields, ...b.calcs].find((x) => x.name === name)?.label;
   // Fix S5 (D5): a stage, step or value no longer in the master reads as its key and "(removed)", never the bare path.
-  if (!s) return `${sk} (removed) › ${tk} › ${name}`;
-  if (!t) return `${s.name} › ${tk} (removed) › ${name}`;
+  if (!s) return `${goneWords(doc, 'stage', sk)} › ${goneWords(doc, 'step', `${sk}/${tk}`).replace(/ \(removed\)$/, '')} › ${name}`;
+  if (!t) return `${s.name} › ${goneWords(doc, 'step', `${sk}/${tk}`)} › ${name}`;
   return `${s.name} › ${stepTitle(doc, t)} › ${what ?? `${name} (removed)`}`;
 }
 /** F4 by a recorded value: the step waits for the value its rule reads (null when it is there, or the rule reads a header value). */
