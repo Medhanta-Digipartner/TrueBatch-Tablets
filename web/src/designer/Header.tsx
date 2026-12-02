@@ -5,7 +5,7 @@ import { ApiError } from '../api.js';
 import { createMaster, getVersion, STATE_LABEL, type MasterData, type MasterRow } from '../api-designer.js';
 import { masterSchema, type MasterDoc } from '../../../shared/master/schema.js';
 import { batchWeight } from './example.js';
-import { dispensingRoomChoices, grouped, ownProducts, productNote, scaleDoc } from './model.js';
+import { COPIED_HEADER, copiedHeader, dispensingRoomChoices, grouped, ownProducts, productNote, scaleDoc } from './model.js';
 import { packingStages, SKELETON_LIST, skeletonStages } from './skeletons.js';
 import { NEW_PACK, PackFields } from './Pack.js';
 import { product } from '../product.js';
@@ -96,12 +96,16 @@ export function NewMaster({ md, masters, copyOf, onCreated, onCancel }: {
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (start.kind !== 'copy') return setSource(null);
+    // The values of the master picked (again on every pick; one it leaves empty stays empty). A slower answer for a
+    // master picked before is dropped.
+    let current = true;
     void getVersion(start.versionId).then((v) => {
+      if (!current) return;
       setSource(v.doc);
       if (v.doc.pack) setPack(v.doc.pack);
-      setHeader((h) => ({ ...h, coreWeightMg: h.coreWeightMg || v.doc.header.coreWeightMg, batchSize: h.batchSize || v.doc.header.batchSize,
-        ...(v.doc.header.coatedWeightMg && !h.coatedWeightMg ? { coatedWeightMg: v.doc.header.coatedWeightMg } : {}) }));
+      setHeader((h) => copiedHeader(h, v.doc.header, COPIED_HEADER));
     });
+    return () => { current = false; };
   }, [start.kind === 'copy' ? start.versionId : 0]);
 
   const submit = async (e: FormEvent) => {
