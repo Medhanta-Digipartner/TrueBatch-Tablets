@@ -15,6 +15,9 @@ const HERE = { stage: 0, sub: 1, step: 0, round: 1 };
 const PLACES = [['intragranular', 'Intragranular'], ['extragranular', 'Extragranular'], ['binder', 'Binder solution'], ['coating:1', 'Coating layer 1'], ['coating:2', 'Coating layer 2'], ['coating:3', 'Coating layer 3']] as const;
 const total = (lines: FormulaLine[]) => { const r = t2Total({ values: lines.map((l) => `${l.mgPerTablet || '0'} mg`), unit: 'mg' }); return r.ok ? r.value : null; };
 
+// Screen round 2 Dec 2026 (D1): the role select shows a short name (the long one was cut); its tooltip says it in full.
+const ROLE_TITLE: Record<string, string> = { api: 'API', excipient: 'Excipient', solvent: 'Removed in processing (solvent, processing aid)' };
+
 export function FormulaTable({ doc, onChange, md, masters, selected, onSelect, problems, onAnswer }: {
   doc: MasterDoc; onChange: (d: MasterDoc) => void; md: MasterData; masters: MasterRow[]; selected?: number; onSelect: (i?: number) => void; problems: Problem[]; onAnswer?: OnAnswer;
 }) {
@@ -52,8 +55,8 @@ export function FormulaTable({ doc, onChange, md, masters, selected, onSelect, p
                           onClick={(e) => e.stopPropagation()} onChange={(e) => put(i, { ...l, name: e.target.value.trim() ? `${base} (${e.target.value})` : base })} />;
                       })()}</td>
                     <td><Decimal label={`mg per tablet of ${l.name}`} value={l.mgPerTablet} onChange={(v) => put(i, { ...l, mgPerTablet: v })} /></td>
-                    <td><select aria-label={`Role of ${l.name}`} value={l.role} onChange={(e) => put(i, { ...l, role: e.target.value as FormulaLine['role'] })}>
-                      <option value="api">API</option><option value="excipient">Excipient</option><option value="solvent">Removed in processing (solvent, processing aid)</option></select></td>
+                    <td><select aria-label={`Role of ${l.name}`} title={ROLE_TITLE[l.role]} value={l.role} onChange={(e) => put(i, { ...l, role: e.target.value as FormulaLine['role'] })}>
+                      <option value="api">API</option><option value="excipient">Excipient</option><option value="solvent" title="Removed in processing (solvent, processing aid)">Solvent (removed)</option></select></td>
                     <td><select aria-label={`Place of ${l.name}`} value={l.place === 'coating' ? `coating:${l.layer ?? 1}` : l.place}
                       onChange={(e) => { const [place, layer] = e.target.value.split(':'); const { layer: _, ...rest } = l; put(i, { ...rest, place: place as FormulaLine['place'], ...(layer ? { layer: Number(layer) } : {}) }); }}>
                       {PLACES.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select>
