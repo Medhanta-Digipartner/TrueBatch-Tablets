@@ -10,7 +10,7 @@ import type { Problem } from '../../../shared/master/checks.js';
 import { isBalance, machineRefusal } from '../../../shared/engine/picks.js';
 import type { BlockField } from '../../../shared/blocks/format.js';
 import type { MasterData } from '../api-designer.js';
-import { HEADER_VALUES, PER_TABLET_HEADERS, type MasterDoc, type SettingValue, type Stage, type Step, type Limit } from '../../../shared/master/schema.js';
+import { HEADER_VALUES, PER_TABLET_HEADERS, packMaterialSchema, type MasterDoc, type SettingValue, type Stage, type Step, type Limit } from '../../../shared/master/schema.js';
 
 // The unit list as offered in pick lists: every unit of the templates' unit table (shared/templates/units.ts).
 export const UNITS = UNIT_LIST;
@@ -25,12 +25,19 @@ export function qtyText(r: Stored | undefined): string {
   const v = new Dec(r.value);
   if (r.unit === 'kg' && !v.isZero() && v.abs().lt('0.01')) return `${v.times(1000).toFixed(3)} g`;
   // At least four significant figures (end-to-end run 30 Nov 2026: an adjusted 20.14 g read "0.020 kg").
-  return `${v.toFixed(v.isZero() || v.abs().gte(1) ? 3 : Math.min(6, Math.max(3, 3 - Math.floor(Math.log10(v.abs().toNumber())))))} ${r.unit}`;
+  // Screen round 2 Dec 2026 (D2): the extra decimals only when they carry a figure (0.520 kg, not 0.5200 kg), as the
+  // PDF formula table does.
+  const s = v.toFixed(v.isZero() || v.abs().gte(1) ? 3 : Math.min(6, Math.max(3, 3 - Math.floor(Math.log10(v.abs().toNumber())))));
+  return `${s.replace(/(\.\d{3}\d*?)0+$/, '$1')} ${r.unit}`;
 }
 
 /** Whole numbers of five digits or more with Indian thousands separators, as the lists show them ("50,000 tablets");
  *  a number with decimals, or part of a code or date, stays as written. */
 export const grouped = (text: string) => text.replace(/(?<![\w.,/-])\d{5,}(?![\w.,/-]|\.\d)/g, (n) => Number(n).toLocaleString('en-IN'));
+
+// Screen round 2 Dec 2026 (D2): the worked-out text with thousands separators, and without the material name the
+// compensating filler's sum ends with (the row already names it).
+export const workedText = (shown: string, name: string) => grouped(name && shown.endsWith(` ${name}`) ? shown.slice(0, -name.length - 1) : shown);
 
 /** A new key, unique among the given ones: "weigh", "weigh-2" … */
 export function newKey(base: string, taken: string[]): string {
@@ -56,6 +63,33 @@ const CHECKS = /^(C\d|F2)$/;
  */
 export function labelClaimLines(doc: MasterDoc, picked?: string): MasterDoc['formula'] {
   return doc.formula.filter((l) => l.labelClaim || l.key === picked).sort((a, b) => Number(b.role === 'api') - Number(a.role === 'api'));
+}
+
+/**
+ * Screen round 2 Dec 2026 (D3): the units a step's unit setting offers. A packing material's step (issue, return,
+ * reconciliation) counts or weighs as the packing materials do, never "tablets"; other steps every unit. The value
+ * already set stays offered.
+ */
+export function unitOptions(doc: MasterDoc, block: Block, current?: string): string[] {
+  const list = doc.pack && block.settings.some((s) => s.kind === 'material') ? [...packMaterialSchema.shape.unit.options] : UNITS.map((u) => u.symbol);
+  return current && !list.includes(current) ? [...list, current] : list;
+}
+
+/** Screen round 2 Dec 2026 (D3): a packing master offers master data's packaging items (all of them on request). */
+export const packingMaterials = <M extends { category: string | null }>(materials: readonly M[], all: boolean): M[] =>
+  materials.filter((m) => all || m.category === 'packaging');
+
+/**
+ * Screen round 2 Dec 2026 (D1): a label claim the author chooses to type starts at the API line's label claim (from the
+ * master), else at 0 in mg: never "0 µg" (the first unit of the list).
+ */
+export function typedClaim(doc: MasterDoc, kind?: Kind): string {
+  const units = unitsOf(kind).map((u) => u.symbol);
+  for (const l of labelClaimLines(doc)) {
+    const m = /^(\d+(?:\.\d+)?)\s*(\S+)$/.exec(l.labelClaim?.trim() ?? '');
+    if (m && Number(m[1]) > 0 && units.includes(m[2]!)) return `${m[1]} ${m[2]}`;
+  }
+  return `0 ${units.includes('mg') ? 'mg' : units[0] ?? ''}`.trim();
 }
 
 /**

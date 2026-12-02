@@ -47,6 +47,19 @@ function defaults(doc: MasterDoc, si: number, ti: number): Record<string, Value>
     }
     out[f.name] = f.count ? vary(v, f.count).map((x) => ({ value: x, unit: unitOf(f) })) : { value: v, unit: unitOf(f) };
   }
+  // Screen round 2 Dec 2026 (D1, port of Capsules): the tablets weighed for uniformity by weight get the master's
+  // tablet weight (the core weight, or the coated weight of a film-coated tablet; a little spread) and the assay a
+  // likely result: the example values then give a result, not an error.
+  for (const c of b.calcs) {
+    if (c.template !== 'T14') continue;
+    const a = c.args as Record<string, unknown>;
+    const w = a.weights as { readings?: unknown } | undefined;
+    const f = typeof w?.readings === 'string' ? b.fields.find((x) => `$${x.name}` === w.readings) : undefined;
+    const mg = (step.settings.coating === 'film-coated' && doc.header.coatedWeightMg) || doc.header.coreWeightMg;
+    if (f?.count && mg && unitOf(f) === 'mg') out[f.name] = vary(mg, f.count).map((x) => ({ value: x, unit: 'mg' }));
+    const assay = typeof a.assay === 'string' ? b.fields.find((x) => `$${x.name}` === a.assay) : undefined;
+    if (assay?.kind === 'number' && unitOf(assay) === '%') out[assay.name] = { value: CERTIFICATE.assay!, unit: '%' };
+  }
   return out;
 }
 
