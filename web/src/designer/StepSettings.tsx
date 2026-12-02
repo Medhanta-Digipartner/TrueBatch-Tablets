@@ -8,7 +8,7 @@ import type { Stored, Value } from '../../../shared/engine/index.js';
 import type { Kind } from '../../../shared/templates/index.js';
 import { HEADER_VALUES, materialLines, type Limit, type MasterDoc, type SettingValue, type Step } from '../../../shared/master/schema.js';
 import { usedFields, verdictless, workedExample } from './example.js';
-import { earlierRefs, HEADER_LABEL, kindOf, kindOfUnit, labelClaimLines, neededKind, quantityChoices, unitLabel, unitsOf, limitChange } from './model.js';
+import { earlierRefs, HEADER_LABEL, kindOf, kindOfUnit, labelClaimLines, neededKind, quantityChoices, typedClaim, unitLabel, unitOptions, unitsOf, limitChange } from './model.js';
 import { lower, sentence, slotsOf, type Part } from './sentences.js';
 import { Decimal } from './ui.js';
 import { api } from '../api.js';
@@ -108,8 +108,9 @@ export function StepSettings({ doc, si, ti, onChange }: { doc: MasterDoc; si: nu
             <label>After (minutes from the first round)<input type="number" min={1} value={step.everyMinutesLater?.afterMinutes ?? ''} onChange={(e) => opt('everyMinutesLater', e.target.value ? { afterMinutes: Number(e.target.value), everyMinutes: step.everyMinutesLater?.everyMinutes ?? step.everyMinutes! } : undefined)} /></label>
             {step.everyMinutesLater && <label>then a round every (minutes)<input type="number" min={1} value={step.everyMinutesLater.everyMinutes} onChange={(e) => opt('everyMinutesLater', { ...step.everyMinutesLater!, everyMinutes: Number(e.target.value) || 1 })} /></label>}
           </>}
-          <label>Only when the core batch is at most (kg)<Decimal label="Only when the core batch is at most (kg)" placeholder="always" value={step.onlyIf?.header ? step.onlyIf.limit.high : undefined}
-            onChange={(v) => opt('onlyIf', v ? { header: 'coreBatch', limit: { high: v, unit: 'kg' } } : undefined)} /></label>
+          {/* Screen round 2 Dec 2026 (D3): a packing master has no core batch. */}
+          {(!doc.pack || step.onlyIf?.header) && <label>Only when the core batch is at most (kg)<Decimal label="Only when the core batch is at most (kg)" placeholder="always" value={step.onlyIf?.header ? step.onlyIf.limit.high : undefined}
+            onChange={(v) => opt('onlyIf', v ? { header: 'coreBatch', limit: { high: v, unit: 'kg' } } : undefined)} /></label>}
           {/* F4 by a value recorded earlier in the batch: the step waits for it, then is done only when it is within the limits. */}
           <label>Done only when a value of an earlier step is within limits<select aria-label="Rule by an earlier value" value={step.onlyIf?.ref ?? ''}
             onChange={(e) => { const r = earlierRefs(doc, si, ti).find((x) => x.ref === e.target.value); opt('onlyIf', r ? { ref: r.ref, limit: { unit: unitsOf(r.kind)[0]?.symbol ?? '' } } : undefined); }}>
@@ -202,7 +203,7 @@ function Slot({ doc, si, ti, block, settings, name, onChange }: {
     // A text setting that is a field's unit is picked from the unit list.
     if (block.fields.some((f) => f.unit === `$${name}`)) {
       return <select className={cls} aria-label={s.label} value={typeof v === 'string' ? v : '?'} onChange={(e) => onChange(e.target.value === '?' ? undefined : e.target.value)}>
-        <option value="?">(choose a unit)</option>{(s.options ?? unitsOf().map((u) => u.symbol)).map((u) => <option key={u} value={u}>{unitLabel(u)}</option>)}</select>;
+        <option value="?">(choose a unit)</option>{(s.options ?? unitOptions(doc, block, typeof v === 'string' ? v : undefined)).map((u) => <option key={u} value={u}>{unitLabel(u)}</option>)}</select>;
     }
     // The portion a weighing step weighs: picked from the portions of the formula line it weighs.
     const target = block.settings.some((x) => x.name === 'target') ? settings.target : undefined;
@@ -264,7 +265,7 @@ function QuantitySource({ doc, si, ti, label, kind, value, onChange, missing, cl
   const pick = (c: string) => {
     const [k, ...rest] = c.split(':');
     const x = rest.join(':');
-    onChange(k === 'type' ? `0 ${kind ? unitsOf(kind)[0]?.symbol ?? '' : 'kg'}`.trim() : k === 'f' || k === 'fa' ? { formula: x, ...(k === 'fa' ? { adjusted: true } : {}) }
+    onChange(k === 'type' ? (claim ? typedClaim(doc, kind) : `0 ${kind ? unitsOf(kind)[0]?.symbol ?? '' : 'kg'}`.trim()) : k === 'f' || k === 'fa' ? { formula: x, ...(k === 'fa' ? { adjusted: true } : {}) }
       : k === 'h' ? { header: x as (typeof HEADER_VALUES)[number] } : k === 'r' ? { ref: x } : undefined);
   };
   const typed = typeof value === 'string' ? /^(\S*)\s*(.*)$/.exec(value) : null;

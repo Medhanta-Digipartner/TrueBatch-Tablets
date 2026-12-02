@@ -42,7 +42,7 @@ export function masterChecks(doc: MasterDoc): Problem[] {
 
   // A packing master (it has a pack) has its own checks instead of the formula and calculation checks.
   if (doc.pack) out.push(...packingChecks(doc));
-  else { formulaChecks(doc, out, error); uniformityChecks(doc, error); }
+  else { formulaChecks(doc, out, error); uniformityChecks(doc, error); weightLimitChecks(doc, warn); }
 
   twice(doc.stages.map((s) => s.key), 'stages');
   // TB-11: a master that weighs names the rooms its materials are weighed in (its balances are offered there).
@@ -100,6 +100,8 @@ export function masterChecks(doc: MasterDoc): Problem[] {
         const a = c.args as { value?: unknown; limit?: unknown };
         const lim = c.template === 'C1' && typeof a.limit === 'string' ? block.settings.find((x) => x.name === a.limit!.toString().slice(1) && x.optional) : undefined;
         const f = typeof a.value === 'string' ? block.fields.find((x) => x.name === (a.value as string).slice(1)) : undefined;
+        // Screen round 2 Dec 2026 (D5, port of Capsules): a cold-formed blister (alu-alu) has no forming heater.
+        if (block.id === 'forming-check' && lim?.name === 'formLimit' && coldFormOnly(doc)) continue;
         if (lim && f && findUnit(f.unit ?? '')?.kind === 'temperature' && st.settings[lim.name] === undefined) warn(`${p}.settings.${lim.name}`, `${f.label} is recorded but not checked: set the ${lim.label.toLowerCase()}`);
       }
       // A11 (fix round 21 Nov 2026): a reading recorded in the step's unit checked against a limit written in another
@@ -368,6 +370,38 @@ function adjustedStep(doc: MasterDoc, key: string): { at: number; where: string 
   return undefined;
 }
 const nominal = (l: FormulaLine) => (l.adjust?.content?.resultType === 'percent of theoretical' ? SAMPLE.assay : l.adjust?.content?.nominalContent ?? SAMPLE.assay);
+/** Screen round 2 Dec 2026 (D5, port of Capsules): every forming film of the pack is a cold-form laminate (alu-alu). */
+export function coldFormOnly(doc: MasterDoc): boolean {
+  const films = doc.pack?.materials.filter((m) => m.kind === 'forming film') ?? [];
+  return films.length > 0 && films.every((m) => /\bcold[- ]?form|\balu[- ]?alu\b/i.test(m.name));
+}
+
+/**
+ * Screen round 2 Dec 2026 (D7, port of Capsules): a compression step's mean weight limits that still hold the header's
+ * core weight but only at their edge, e.g. after the header's core weight changed: a warning, so the author sets them
+ * again. The limits are never changed for the author. Around: the core weight within the middle half of the limits.
+ * Outside the limits, the weight-stage question asks already (calculationChecks).
+ */
+const COMPRESS_CHECKS = ['compress', 'bilayer-compress', 'compression-release'];
+function weightLimitChecks(doc: MasterDoc, warn: (path: string, message: string) => void): void {
+  const core = doc.header.coreWeightMg;
+  if (!core || !DECIMAL.test(core)) return;
+  doc.stages.forEach((s, si) => s.steps.forEach((t, ti) => {
+    if (!COMPRESS_CHECKS.includes(t.block.id)) return;
+    const set = t.settings.meanLimit;
+    const l = set && typeof set === 'object' && 'unit' in set ? set : undefined;
+    const u = l ? findUnit(l.unit) : undefined;
+    if (!l || !u || u.kind !== 'mass' || !l.low || !l.high || !DECIMAL.test(l.low) || !DECIMAL.test(l.high)) return;
+    const nominal = new Dec(core);
+    const mg = (v: string) => new Dec(v).times(u.factor).times(1000);
+    const [low, high] = [mg(l.low), mg(l.high)];
+    const centre = low.plus(high).div(2);
+    if (high.lte(low) || nominal.lt(low) || nominal.gt(high) || nominal.minus(centre).abs().lte(high.minus(low).div(4))) return;
+    const label = findBlock(t.block)?.settings.find((x) => x.name === 'meanLimit')?.label ?? 'Mean weight limits';
+    warn(`stages[${si}].steps[${ti}].settings.meanLimit`, `${label}: the theoretical core weight ${core} mg sits at the edge of ${l.low} to ${l.high} ${l.unit}, not around the middle. Were they set for another core weight (the header changed)? Set them again around the header's weights`);
+  }));
+}
+
 /**
  * TB-14, loop round 3 (found by Capsules, B5): weight variation needs at least 25 mg of drug making up at least 25 % of
  * the tablet (Ph. Eur. 2.9.40, USP <905>), the rule T14 applies on the floor; said at master time, before a master no
@@ -466,9 +500,10 @@ const SIZE = /\b(d\s?\(?0?\.?[159]0?\)?|d10|d50|d90|dv\d+|particle size|surface 
 const RATIO = /\d+(\.\d+)?\s*(:\s*\d+(\.\d+)?|%(\s*w\/w)?)/;
 
 function calculationChecks(doc: MasterDoc, out: Problem[]): void {
-  const ask = (path: string, key: string, message: string, options: string[], needsReason = false) => {
+  // `was`: the warning's earlier wording, whose answers still count (screen round 2 Dec 2026, D6).
+  const ask = (path: string, key: string, message: string, options: string[], needsReason = false, was?: string) => {
     const a = doc.answers?.[key];
-    const ok = a && (a.about === message || a.about === plainWords(message)) && options.includes(a.choice) && (!needsReason || a.reason.trim() !== '');
+    const ok = a && [message, was].some((m) => m !== undefined && (a.about === m || a.about === plainWords(m))) && options.includes(a.choice) && (!needsReason || a.reason.trim() !== '');
     out.push({ level: 'warning', path, message, question: { key, options, needsReason, ...(ok ? { answer: a } : {}) } });
     return ok ? a.choice : undefined;
   };
@@ -482,12 +517,20 @@ function calculationChecks(doc: MasterDoc, out: Problem[]): void {
     if (l.role === 'api' && (salt || SALT_WORD.test(l.name))) {
       const formulaForm = salt?.from.name || l.name;
       const other = salt ? salt.to.name || 'the dispensed form' : 'the base, acid or element';
-      const basis = ask(`formula[${i}]`, `label-basis/${l.key}`, `Label claim for this master's market: is the strength of ${l.name} stated as ${formulaForm} or as ${other}? The formula gives ${l.mgPerTablet} mg of ${formulaForm} per tablet.`, [`as ${formulaForm}`, `as ${other}`]);
+      // Screen round 2 Dec 2026 (D6, port of Capsules): a line without a salt factor is named once.
+      const asWritten = formulaForm === l.name;
+      const was = `Label claim for this master's market: is the strength of ${l.name} stated as ${formulaForm} or as ${other}? The formula gives ${l.mgPerTablet} mg of ${formulaForm} per tablet.`;
+      const basis = ask(`formula[${i}]`, `label-basis/${l.key}`, asWritten
+        ? `Label claim for this master's market: is the strength of ${l.name} stated as the salt, as written in the formula, or as ${other}? The formula gives ${l.mgPerTablet} mg per tablet.`
+        : was, [`as ${formulaForm}`, `as ${other}`], false, was);
       if (l.labelClaim) labelClaim(`formula[${i}].labelClaim`, l, l.labelClaim, new Dec(l.mgPerTablet), basis, l.name);
       // The same basis question for each strength from the same blend (F0225: a strength's claim may be on another basis).
       (doc.header.otherStrengths ?? []).forEach((st, n) => {
         const mg = new Dec(l.mgPerTablet).times(st.coreWeightMg).div(doc.header.coreWeightMg);
-        const b = ask(`header.otherStrengths[${n}]`, `label-basis/${l.key}/${st.name}`, `Label claim of ${st.name}: is the strength of ${l.name} stated as ${formulaForm} or as ${other}? Its ${st.coreWeightMg} mg tablets hold ${mg.toFixed(3, Dec.ROUND_HALF_UP)} mg of ${formulaForm}.`, [`as ${formulaForm}`, `as ${other}`]);
+        const wasN = `Label claim of ${st.name}: is the strength of ${l.name} stated as ${formulaForm} or as ${other}? Its ${st.coreWeightMg} mg tablets hold ${mg.toFixed(3, Dec.ROUND_HALF_UP)} mg of ${formulaForm}.`;
+        const b = ask(`header.otherStrengths[${n}]`, `label-basis/${l.key}/${st.name}`, asWritten
+          ? `Label claim of ${st.name}: is the strength of ${l.name} stated as the salt, as written in the formula, or as ${other}? Its ${st.coreWeightMg} mg tablets hold ${mg.toFixed(3, Dec.ROUND_HALF_UP)} mg of it.`
+          : wasN, [`as ${formulaForm}`, `as ${other}`], false, wasN);
         labelClaim(`header.otherStrengths[${n}]`, l, st.labelClaim, mg, b, `${l.name} in ${st.name}`);
       });
     } else if (l.role === 'api') {
