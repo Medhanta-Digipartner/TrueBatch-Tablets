@@ -12,7 +12,7 @@ describe('loop round 4', () => {
     d.stages[0]!.steps[1] = { key: 'stir', block: { id: 'binder-solution', version: 1 }, checker: true, waitForCheck: false, critical: false, flow: { kind: 'none' },
       settings: { binder: { formula: 'pvp' }, targetSolids: '10 %', tolerance: '1.0', mixTimeLimit: { low: '10', high: '20', unit: 'min' } } };
     const tb13 = () => unplaced(masterChecks(d)).filter((p) => p.rule === 'TB-13').map((p) => `${p.level} ${p.path}: ${p.message}`);
-    expect(tb13()).toEqual(['warning stages[0].steps[1]: The formula gives Purified water 50.0 mg per tablet = 5.000 kg per batch, but step stir makes up the binder solution with 9.000 kg at 10 % solids (44.4 % apart, more than its ± 1.0 %). The floor adds the step\'s 9.000 kg: correct the formula line to 90.0 mg per tablet, or the target solids if the formula is right']);
+    expect(tb13()).toEqual(['warning stages[0].steps[1]: The formula gives Purified water 50.0 mg per tablet = 5.000 kg per batch, but this step makes up the binder solution with 9.000 kg at 10 % solids (44.4 % apart, more than its ± 1.0 %). The floor adds the step\'s 9.000 kg: correct the formula line to 90.0 mg per tablet, or the target solids if the formula is right']);
     d.formula.find((l) => l.key === 'water')!.mgPerTablet = '90.0';
     expect(tb13()).toEqual([]);
   });

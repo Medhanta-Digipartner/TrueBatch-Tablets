@@ -7,7 +7,7 @@ import { lineQuantity } from '../../../shared/engine/index.js';
 import { Dec, t2Total } from '../../../shared/templates/index.js';
 import { lineUse, sharedMaterial, type FormulaLine, type MasterDoc } from '../../../shared/master/schema.js';
 import { AnswerBox, type OnAnswer } from './CheckPanel.js';
-import { grouped, move, newKey, qtyText } from './model.js';
+import { grouped, move, newKey, qtyText, removedWords, withoutLine } from './model.js';
 import { Decimal, Order, Picker } from './ui.js';
 
 type Adjust = NonNullable<FormulaLine['adjust']>;
@@ -66,7 +66,7 @@ export function FormulaTable({ doc, onChange, md, masters, selected, onSelect, p
                         <option value="">One layer</option>{[1, 2, 3].map((n) => <option key={n} value={n}>Tablet layer {n}</option>)}</select>}</td>
                     <td className="nowrap num">{valid(l.mgPerTablet) && /^[1-9]\d*$/.test(doc.header.batchSize) ? qtyText(lineQuantity(doc, [], HERE, l, false, {})) : '—'}</td>
                     <td><button type="button" className="link dark" onClick={(e) => { e.stopPropagation(); onSelect(i); }}>{adjustSummary(l.adjust)}</button></td>
-                    <td><Order index={i} count={lines.length} what={l.name} onMove={(by) => set(move(lines, i, by))} onRemove={() => { set(lines.filter((_, j) => j !== i)); onSelect(undefined); }} /></td>
+                    <td><Order index={i} count={lines.length} what={l.name} onMove={(by) => set(move(lines, i, by))} onRemove={() => { onChange(withoutLine(doc, i)); onSelect(undefined); }} /></td>
                   </tr>
                 );
               })}
@@ -107,9 +107,9 @@ function Ratios({ doc, onChange }: { doc: MasterDoc; onChange: (d: MasterDoc) =>
       {list.map((r, n) => (
         <div key={n} className="form-grid">
           <label>First material<select aria-label={`Ratio ${n + 1} first material`} value={r.first} onChange={(e) => put(list.map((x, j) => (j === n ? { ...x, first: e.target.value } : x)))}>
-            {doc.formula.map((l) => <option key={l.key} value={l.key}>{l.name}</option>)}</select></label>
+            {doc.formula.map((l) => <option key={l.key} value={l.key}>{l.name}</option>)}<StaleOption value={r.first} keys={doc.formula.map((l) => l.key)} doc={doc} /></select></label>
           <label>to the second material<select aria-label={`Ratio ${n + 1} second material`} value={r.second} onChange={(e) => put(list.map((x, j) => (j === n ? { ...x, second: e.target.value } : x)))}>
-            {doc.formula.map((l) => <option key={l.key} value={l.key}>{l.name}</option>)}</select></label>
+            {doc.formula.map((l) => <option key={l.key} value={l.key}>{l.name}</option>)}<StaleOption value={r.second} keys={doc.formula.map((l) => l.key)} doc={doc} /></select></label>
           <label>Lowest ratio<Decimal label={`Ratio ${n + 1} lowest`} value={r.low} onChange={(v) => put(list.map((x, j) => (j === n ? { ...x, low: v } : x)))} /></label>
           <label>Highest ratio<Decimal label={`Ratio ${n + 1} highest`} value={r.high} onChange={(v) => put(list.map((x, j) => (j === n ? { ...x, high: v } : x)))} /></label>
           <button type="button" className="link dark small" onClick={() => put(list.filter((_, j) => j !== n))}>Remove</button>
@@ -118,6 +118,13 @@ function Ratios({ doc, onChange }: { doc: MasterDoc; onChange: (d: MasterDoc) =>
       {list.length < 5 && <button type="button" onClick={() => put([...list, { first: doc.formula[0]!.key, second: doc.formula[1]!.key, low: '', high: '' }])}>+ Add a ratio</button>}
     </div>
   );
+}
+
+/** Fix S5: a picked key that is no longer among the choices shows as its name or "key (removed)", so it can be changed. */
+function StaleOption({ value, keys, doc }: { value?: string; keys: string[]; doc: MasterDoc }) {
+  if (!value || keys.includes(value)) return null;
+  const l = doc.formula.find((x) => x.key === value);
+  return <option value={value}>{l ? `${l.name} (not a choice here)` : removedWords(value)}</option>;
 }
 
 function Total({ label, value, target, what }: { label: string; value: Dec | null; target: Dec | null; what: string }) {
@@ -148,6 +155,7 @@ function AdjustPanel({ doc, line, onChange, problems, onAnswer }: { doc: MasterD
   const mode = a.potency ? 'potency' : a.content ? 'content' : 'none';
   const field = (k: 'labelClaim' | 'batchQuantity', v: string) => { const next: FormulaLine = { ...line, [k]: v.trim() }; if (!v.trim()) delete next[k]; onChange(next); };
   const others = doc.formula.filter((l) => l.key !== line.key && l.adjust && !l.adjust.compensates?.length);
+  const stale = (a.compensates ?? []).filter((k) => !others.some((o) => o.key === k));
   const form = (which: 'from' | 'to', label: string) => {
     const f = a.salt?.[which] ?? { name: '', mw: '' };
     const setF = (x: Partial<typeof f>) => put({ ...a, salt: { from: a.salt?.from ?? { name: '', mw: '' }, to: a.salt?.to ?? { name: '', mw: '' }, [which]: { ...f, ...x } } });
@@ -208,7 +216,8 @@ function AdjustPanel({ doc, line, onChange, problems, onAnswer }: { doc: MasterD
                 <label className="check"><input type="checkbox" checked={!!a.content.partLots} onChange={(e) => put({ ...a, content: { ...a.content!, partLots: e.target.checked || undefined } })} />The quantity may come from more than one lot</label>
                 <label>A second API in the same material<select aria-label="Second API" value={a.content.second?.line ?? ''}
                   onChange={(e) => put({ ...a, content: { ...a.content!, second: e.target.value ? { line: e.target.value, low: a.content!.second?.low ?? '95.0', high: a.content!.second?.high ?? '105.0' } : undefined } })}>
-                  <option value="">(none)</option>{doc.formula.filter((l) => l.key !== line.key && l.role === 'api').map((l) => <option key={l.key} value={l.key}>{l.name}</option>)}</select></label>
+                  <option value="">(none)</option>{doc.formula.filter((l) => l.key !== line.key && l.role === 'api').map((l) => <option key={l.key} value={l.key}>{l.name}</option>)}
+                  <StaleOption value={a.content.second?.line} keys={doc.formula.filter((l) => l.key !== line.key && l.role === 'api').map((l) => l.key)} doc={doc} /></select></label>
                 {a.content.second && <label>It may deliver (% of its target)<span className="row">
                   <Decimal label="Second API lowest" value={a.content.second.low} onChange={(v) => put({ ...a, content: { ...a.content!, second: { ...a.content!.second!, low: v } } })} />
                   {' to '}<Decimal label="Second API highest" value={a.content.second.high} onChange={(v) => put({ ...a, content: { ...a.content!, second: { ...a.content!.second!, high: v } } })} /></span></label>}
@@ -234,7 +243,14 @@ function AdjustPanel({ doc, line, onChange, problems, onAnswer }: { doc: MasterD
             <label key={o.key} className="check"><input type="checkbox" checked={a.compensates?.includes(o.key) ?? false}
               onChange={(e) => put({ ...a, compensates: e.target.checked ? [...(a.compensates ?? []), o.key] : a.compensates?.filter((k) => k !== o.key) })} />
               {line.name} makes up for the adjusted quantity of {o.name}</label>
-          )) : <p className="muted small">No adjusted material to compensate.</p>}
+          )) : !stale.length && <p className="muted small">No adjusted material to compensate.</p>}
+          {/* Fix S5: a ticked line that is no longer an adjusted line of the formula (removed, or no longer adjusted) is listed
+              ticked, so the author can untick it (the master check refuses it). */}
+          {stale.map((k) => {
+            const o = doc.formula.find((x) => x.key === k);
+            return <label key={`stale-${k}`} className="check"><input type="checkbox" checked onChange={() => put({ ...a, compensates: a.compensates?.filter((x) => x !== k) })} />
+              {line.name} makes up for the adjusted quantity of {o?.name ?? k} <span className="error small">({o ? (o.key === line.key ? 'this line itself' : 'not adjusted') : 'removed line'}: untick it)</span></label>;
+          })}
           {!!a.compensates?.length && <label>Share of the excess with other fillers (parts, e.g. 60 of 60 : 40; empty: this filler alone)<Decimal label="Filler share" placeholder="alone" value={a.ratio}
             onChange={(v) => put({ ...a, ratio: v || undefined })} /></label>}
           {!!a.compensates?.length && <label>The formula gives a range of ± % for this filler (the compensation must stay within it)<Decimal label="Filler formula range" placeholder="no range" value={a.rangePercent}

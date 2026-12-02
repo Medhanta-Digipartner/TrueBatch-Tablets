@@ -41,7 +41,8 @@ export function stepTitle(doc: MasterDoc, st: Step): string {
   const line = Object.values(st.settings).find((v): v is { formula: string } => typeof v === 'object' && 'formula' in v);
   const m = line && materialLines(doc).find((l) => l.key === line.formula);
   if (m && block?.title) return block.title.replace('{material}', `${m.name} (${m.code})`);
-  const what = line ? m?.name : typeof st.settings.what === 'string' ? st.settings.what : undefined;
+  // Fix S5 (D5): a material no longer in the master reads as its key and "(removed)" (the master check names it).
+  const what = line ? m?.name ?? `${line.formula} (removed)` : typeof st.settings.what === 'string' ? st.settings.what : undefined;
   // A pack without a leaflet has its cartons checked, not a leaflet (owner, 17 Nov 2026).
   if (block?.id === 'carton-check' && doc.pack && !doc.pack.materials.some((x) => x.kind === 'leaflet')) return 'Carton check';
   return [block?.name ?? st.key, what].filter(Boolean).join(': ');
@@ -108,7 +109,10 @@ export function refWords(doc: MasterDoc, ref: string): string {
   const t = s?.steps.find((x) => x.key === tk);
   const b = t && findBlock(t.block);
   const what = b && [...b.fields, ...b.calcs].find((x) => x.name === name)?.label;
-  return s && t ? `${s.name} › ${stepTitle(doc, t)} › ${what ?? name}` : ref;
+  // Fix S5 (D5): a stage, step or value no longer in the master reads as its key and "(removed)", never the bare path.
+  if (!s) return `${sk} (removed) › ${tk} › ${name}`;
+  if (!t) return `${s.name} › ${tk} (removed) › ${name}`;
+  return `${s.name} › ${stepTitle(doc, t)} › ${what ?? `${name} (removed)`}`;
 }
 /** F4 by a recorded value: the step waits for the value its rule reads (null when it is there, or the rule reads a header value). */
 export function waitsForRule(doc: MasterDoc, st: Step, events: readonly StepEvent[], here: StepKey): string | null {

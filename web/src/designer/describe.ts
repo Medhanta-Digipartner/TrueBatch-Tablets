@@ -6,6 +6,7 @@ import { masterSchema, materialLines, type FormulaLine, type MasterDoc, type Sta
 import { perPackText, unitName } from '../../../shared/engine/stock.js';
 import { refWords, stepTitle } from '../../../shared/engine/batch.js';
 import { neededText } from '../../../shared/engine/training.js';
+import { lineWords } from '../../../shared/master/refs.js';
 import { grouped, placeLabel } from './model.js';
 import { limitText, sentence, sentenceText, settingText, slotsOf } from './sentences.js';
 
@@ -27,9 +28,9 @@ function adjustText(doc: MasterDoc, l: FormulaLine): string {
   if (a.potency) out.push(`adjusted for the lot's assay on the ${a.potency.basis} basis${a.potency.assayExpressedAs ? ` (the assay expressed on the ${a.potency.assayExpressedAs})` : ''}${a.potency.standardIs ? `, the formula quantity being the ${a.potency.standardIs} weight` : ''}${a.potency.potencyAs ? `, potency stated as ${a.potency.potencyAs}` : ''}${a.potency.assayAbove100 === 'treat as 100' ? ', an assay above 100 % taken as 100 %' : a.potency.assayAbove100 === 'use' ? ', an assay above 100 % used as found' : ''}`);
   if (a.content) out.push(`adjusted for the ${a.content.contentSource === 'in-process result' ? 'in-process' : "lot's"} content${a.content.contentSource === 'certificate' ? ' from its certificate' : ''}, the formula quantity being of the ${a.content.formulaQuantityIs === 'dry' ? 'pure material' : 'material as supplied'}${a.content.nominalContent ? ` (nominal ${a.content.nominalContent} %)` : ''}${a.content.resultType ? `, the result being ${a.content.resultType === 'content' ? 'the content' : '% of theoretical'}` : ''}`);
   if (a.content?.partLots) out.push('the quantity may come from more than one lot (the earlier lot weighed and its content recorded, the rest worked out from this lot)');
-  if (a.content?.second) out.push(`with ${doc.formula.find((x) => x.key === a.content!.second!.line)?.name ?? a.content.second.line} in the same material, its delivered % of target checked (${a.content.second.low} to ${a.content.second.high} %)`);
+  if (a.content?.second) out.push(`with ${lineWords(doc, a.content.second.line)} in the same material, its delivered % of target checked (${a.content.second.low} to ${a.content.second.high} %)`);
   if (a.overage) out.push(`with ${a.overage.percent} % overage${a.overage.maxPercent ? ` (at most ${a.overage.maxPercent} %)` : ''}`);
-  if (a.compensates?.length) out.push(`reduced or increased to make up for the adjusted quantity of ${a.compensates.map((k) => doc.formula.find((x) => x.key === k)?.name ?? k).join(' and ')}`);
+  if (a.compensates?.length) out.push(`reduced or increased to make up for the adjusted quantity of ${a.compensates.map((k) => lineWords(doc, k)).join(' and ')}`);
   if (a.rangePercent) out.push(`within the formula range of ± ${a.rangePercent} %`);
   if (a.ratio) out.push(`sharing the excess with the other compensating fillers in the ratio ${a.ratio}`);
   return `; at dispensing ${out.join(', then ')}`;
@@ -80,7 +81,7 @@ export function stepText(doc: MasterDoc, t: Step, j: number, units?: Units): str
     t.everyMinutesLater ? `After ${t.everyMinutesLater.afterMinutes} minutes, a round every ${t.everyMinutesLater.everyMinutes} minutes.` : '',
     t.onlyIf ? `Done only when ${t.onlyIf.ref ? `${refWords(doc, t.onlyIf.ref)} (an earlier step)` : t.onlyIf.header === 'batchSize' ? 'the batch size' : 'the core batch weight'} is ${limitText(t.onlyIf.limit)}; otherwise left out.` : '',
     t.everyMinutesBy ? `When ${[...b.fields, ...b.calcs].find((x) => x.name === t.everyMinutesBy!.field)?.label.toLowerCase() ?? t.everyMinutesBy.field} of a round is ${limitText(t.everyMinutesBy.limit)}, the next round is after ${t.everyMinutesBy.everyMinutes} minutes.` : '',
-    t.orderAfter ? `Order-critical: after step ${after < 0 ? '(no longer in this stage)' : `${after + 1}. ${stepTitle(doc, steps[after]!)}`}.` : '',
+    t.orderAfter ? `Order-critical: after step ${after < 0 ? `${t.orderAfter} (removed)` : `${after + 1}. ${stepTitle(doc, steps[after]!)}`}.` : '',
     t.applyPerCharge ? `Apply ${t.applyPerCharge.liquid} of the liquid per ${t.applyPerCharge.charge} charged, then stop.` : ''].filter(Boolean).join(' ');
 }
 
@@ -95,7 +96,7 @@ export function describeMaster(doc: MasterDoc, units?: Units, { items = false } 
   const weights = `${h.coatedWeightMg ? `coated weight ${h.coatedWeightMg} mg` : 'uncoated'}${h.dieAreaMm2 ? `; die bore area ${h.dieAreaMm2} mm²` : ''}`;
   const more: Line[] = [
     ...(h.dispensingRooms?.length ? [{ key: 'dispensing', text: `Weighed in the dispensing rooms ${h.dispensingRooms.join(', ')}.` }] : []),
-    ...(h.ratios ?? []).map((r, n) => ({ key: `ratio:${n}`, text: `The ratio of ${doc.formula.find((l) => l.key === r.first)?.name ?? r.first} to ${doc.formula.find((l) => l.key === r.second)?.name ?? r.second} stays between ${r.low} and ${r.high}.` })),
+    ...(h.ratios ?? []).map((r, n) => ({ key: `ratio:${n}`, text: `The ratio of ${lineWords(doc, r.first)} to ${lineWords(doc, r.second)} stays between ${r.low} and ${r.high}.` })),
     ...(h.otherStrengths ?? []).map((x, n) => ({ key: `strength:${n}`, text: `Also compressed from the same blend: ${x.name}, label claim ${x.labelClaim}, core weight ${x.coreWeightMg} mg.` })),
   ];
   const formula: Section = { key: 'formula', title: 'Formula', lines: doc.formula.map((l) => ({ key: l.key,

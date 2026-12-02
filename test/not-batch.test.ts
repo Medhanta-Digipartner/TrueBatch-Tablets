@@ -94,7 +94,7 @@ describe('not a batch quantity (notBatch)', () => {
       [{ formula: 'api' }, 'the batch quantity of Examplol'],
       [{ header: 'coreBatch' }, 'the theoretical core batch weight'],
       [{ header: 'coreWeight' }, 'the theoretical core tablet weight'],
-      [{ ref: 'granulation/yield/output' }, 'granulation/yield/output (an earlier step)'],
+      [{ ref: 'granulation/yield/output' }, 'Granulation › Stage yield › Output (an earlier step)'],
     ];
     for (const [v, what] of cases) {
       const [d, p] = dryConstant(v);
