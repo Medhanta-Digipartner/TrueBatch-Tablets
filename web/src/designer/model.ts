@@ -8,6 +8,7 @@ import type { Stored } from '../../../shared/engine/index.js';
 import { kindOf, kindOfUnit } from '../../../shared/master/kinds.js';
 import type { Problem } from '../../../shared/master/checks.js';
 import { isBalance, machineRefusal } from '../../../shared/engine/picks.js';
+import { keyBase } from '../../../shared/master/refs.js';
 import type { BlockField } from '../../../shared/blocks/format.js';
 import type { MasterData } from '../api-designer.js';
 import { HEADER_VALUES, PER_TABLET_HEADERS, packMaterialSchema, type MasterDoc, type SettingValue, type Stage, type Step, type Limit } from '../../../shared/master/schema.js';
@@ -41,7 +42,7 @@ export const workedText = (shown: string, name: string) => grouped(name && shown
 
 /** A new key, unique among the given ones: "weigh", "weigh-2" … */
 export function newKey(base: string, taken: string[]): string {
-  const b = base.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30) || 'item';
+  const b = keyBase(base);
   let k = b;
   for (let i = 2; taken.includes(k); i++) k = `${b}-${i}`;
   return k;
@@ -212,7 +213,7 @@ export const COPIED_HEADER = ['batchSize', 'coreWeightMg', 'coatedWeightMg'] as 
 // Removing a line, packing material, stage or step with the references to it, and the words for a key (fix S5, 2 Dec
 // 2026; the stage's "uses" since screen round 2 Dec, B2): one place, shared/master/refs.ts.
 export { goneWords } from '../../../shared/master/schema.js';
-export { lineWords, refWords, removedWords, stageWords, stepWords, withoutLine, withoutPackMaterial, withoutStage, withoutStep } from '../../../shared/master/refs.js';
+export { lineWords, refWords, removedWords, stageWords, stepWords, withItemNames, withoutLine, withoutPackMaterial, withoutStage, withoutStep } from '../../../shared/master/refs.js';
 
 /** Where a master-check path points: the tab and the item to select. */
 export interface Place { tab: 'header' | 'formula' | 'process'; line?: number; stage?: number; step?: number }

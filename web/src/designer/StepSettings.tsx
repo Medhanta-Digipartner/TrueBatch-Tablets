@@ -6,7 +6,7 @@ import { findBlock, type Block } from '../../../shared/blocks/index.js';
 import { stepTitle } from '../../../shared/engine/batch.js';
 import type { Stored, Value } from '../../../shared/engine/index.js';
 import type { Kind } from '../../../shared/templates/index.js';
-import { HEADER_VALUES, materialLines, type Limit, type MasterDoc, type SettingValue, type Step } from '../../../shared/master/schema.js';
+import { HEADER_VALUES, lineName, materialLines, type Limit, type MasterDoc, type SettingValue, type Step } from '../../../shared/master/schema.js';
 import { usedFields, verdictless, workedExample } from './example.js';
 import { earlierRefs, goneWords, lineWords, refWords, HEADER_LABEL, kindOf, kindOfUnit, labelClaimLines, neededKind, quantityChoices, typedClaim, unitLabel, unitOptions, unitsOf, limitChange } from './model.js';
 import { lower, sentence, slotsOf, type Part } from './sentences.js';
@@ -216,7 +216,7 @@ function Slot({ doc, si, ti, block, settings, name, onChange }: {
   }
   if (s.kind === 'material') {
     return <select className={cls} aria-label={s.label} value={typeof v === 'object' && 'formula' in v ? v.formula : ''} onChange={(e) => onChange(e.target.value ? { formula: e.target.value } : undefined)}>
-      <option value="">(choose a material)</option>{materialLines(doc).map((l) => <option key={l.key} value={l.key}>{l.code} {l.name}</option>)}
+      <option value="">(choose a material)</option>{materialLines(doc).map((l) => <option key={l.key} value={l.key}>{l.code} {lineName(doc, l)}</option>)}
       {/* Fix S5: a material no longer in the master stays shown, so the author picks another one (or removes the step). */}
       {typeof v === 'object' && 'formula' in v && !materialLines(doc).some((l) => l.key === v.formula) && <option value={v.formula}>{lineWords(doc, v.formula)}</option>}</select>;
   }
@@ -288,14 +288,14 @@ function QuantitySource({ doc, si, ti, label, kind, value, onChange, missing, cl
         <option value="type">a value I type</option>
         {claim && claims.length > 0 && (
           <optgroup label="Formula: label claim">
-            {claims.map((l) => <option key={`f${l.key}`} value={`f:${l.key}`}>label claim of {l.name}{l.labelClaim ? ` (${l.labelClaim})` : ' (none entered)'}</option>)}
+            {claims.map((l) => <option key={`f${l.key}`} value={`f:${l.key}`}>label claim of {lineName(doc, l)}{l.labelClaim ? ` (${l.labelClaim})` : ' (none entered)'}</option>)}
           </optgroup>
         )}
         {lines && (
           <optgroup label="Formula: batch quantity">
             {doc.formula.flatMap((l) => [
-              <option key={`f${l.key}`} value={`f:${l.key}`}>{l.name}</option>,
-              ...(l.adjust ? [<option key={`fa${l.key}`} value={`fa:${l.key}`}>{l.name}, adjusted for the lot</option>] : []),
+              <option key={`f${l.key}`} value={`f:${l.key}`}>{lineName(doc, l)}</option>,
+              ...(l.adjust ? [<option key={`fa${l.key}`} value={`fa:${l.key}`}>{lineName(doc, l)}, adjusted for the lot</option>] : []),
             ])}
           </optgroup>
         )}

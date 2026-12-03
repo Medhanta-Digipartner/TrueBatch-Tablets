@@ -19,7 +19,7 @@ import { blocking, masterChecks } from '../../shared/master/checks.js';
 import type { MasterDoc } from '../../shared/master/schema.js';
 import { Dec } from '../../shared/templates/index.js';
 import {
-  ACTIONS, BATCH_ACTIONS, NOTE_ACTIONS, NOTE_EVENTS, CERTIFICATE, DEVIATION_DONE, LINK_OF, bulkRefusal, MATERIAL_USE, batchRefusal, filedKey, inLotUnit, issuedLots, bulkLeft, lotPickOrder, returnProblems, returnsOf, usedQuantity, usesOfLot, takenFromMms, stepLabel, stepPlace, stepTitle, handFields, isHand, batchView, doneProblems, limitedMissing, evaluate, lateItems, openSteps, parseKey, readValue, refusal, review, timers,
+  ACTIONS, BATCH_ACTIONS, NOTE_ACTIONS, NOTE_EVENTS, CERTIFICATE, DEVIATION_DONE, LINK_OF, bulkRefusal, MATERIAL_USE, batchRefusal, filedKey, inLotUnit, lotLeftRefusal, issuedTyped, issuedLots, bulkLeft, lotPickOrder, returnProblems, returnsOf, usedQuantity, usesOfLot, takenFromMms, stepLabel, stepPlace, stepTitle, handFields, isHand, batchView, doneProblems, limitedMissing, evaluate, lateItems, openSteps, parseKey, readValue, refusal, review, timers,
   trainingCheck, trainingTyped, undoRefusal, outOfLimitsChange, fieldLabel, coaText, resultText, inProcessText, isPick, keyId, labRequestId, labAsked, labTests, ipcCodes, currentValues, endsTheRounds, requestRound, type Training,
   anotherClearance, clearsRoom, roomLines, roomNotCleared, roomOfValue, chargeLots, chargeLotRefusal,
   type Action, type BatchAction, type BatchEvent, type BulkChecked, type BulkDeviation, type BulkIssue, type BulkDeviations, type DeviationStatus, type LinkState, type Source, type StageView, type Stored, type StepEvent, type StepKey, type StepView, type Timer, type Value,
@@ -567,12 +567,8 @@ async function stockProblem(app: FastifyInstance, tx: Tx, l: LoadedBatch, v: Ste
   const available = left?.left;
   if (!available) return null;
   if (want.lte(available)) return null;
-  const word = unit === 'nos' ? 'units' : unit;
-  const n = (d: Dec) => Number(d.toString()).toLocaleString('en-IN', { maximumFractionDigits: 6 });
-  // Plain words (owner, 22 Nov 2026): what is left, and what to enter; round 3: whose use it is after.
-  const by = left.others.gt(0) ? ` (MMS stock ${n(left.stock)} ${word}, less ${n(left.used.plus(left.others))} ${word} used by the TrueBatch products)` : '';
-  return available.gt(0) ? `Lot ${lot} has only ${n(available)} ${word} left${by}; enter ${n(available)} or less, or take another lot.`
-    : `Lot ${lot} has nothing left${by}; take another lot.`;
+  // D10 (screen round 3 Dec 2026): said in the unit of the field typed, not the lot's.
+  return lotLeftRefusal(lot, left, unit, (st.block.id === 'pack-material-issue' ? issuedTyped(values) : null) ?? q, q);
 }
 
 /**

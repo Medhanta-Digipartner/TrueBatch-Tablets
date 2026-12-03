@@ -5,7 +5,7 @@ import type { MasterData, MasterRow } from '../api-designer.js';
 import type { Problem } from '../../../shared/master/checks.js';
 import { lineQuantity } from '../../../shared/engine/index.js';
 import { Dec, t2Total } from '../../../shared/templates/index.js';
-import { lineUse, sharedMaterial, type FormulaLine, type MasterDoc } from '../../../shared/master/schema.js';
+import { lineName, lineUse, sharedMaterial, type FormulaLine, type MasterDoc } from '../../../shared/master/schema.js';
 import { AnswerBox, type OnAnswer } from './CheckPanel.js';
 import { grouped, lineWords, move, newKey, qtyText, withoutLine } from './model.js';
 import { Decimal, Order, Picker } from './ui.js';
@@ -107,9 +107,9 @@ function Ratios({ doc, onChange }: { doc: MasterDoc; onChange: (d: MasterDoc) =>
       {list.map((r, n) => (
         <div key={n} className="form-grid">
           <label>First material<select aria-label={`Ratio ${n + 1} first material`} value={r.first} onChange={(e) => put(list.map((x, j) => (j === n ? { ...x, first: e.target.value } : x)))}>
-            {doc.formula.map((l) => <option key={l.key} value={l.key}>{l.name}</option>)}<StaleOption value={r.first} keys={doc.formula.map((l) => l.key)} doc={doc} /></select></label>
+            {doc.formula.map((l) => <option key={l.key} value={l.key}>{lineName(doc, l)}</option>)}<StaleOption value={r.first} keys={doc.formula.map((l) => l.key)} doc={doc} /></select></label>
           <label>to the second material<select aria-label={`Ratio ${n + 1} second material`} value={r.second} onChange={(e) => put(list.map((x, j) => (j === n ? { ...x, second: e.target.value } : x)))}>
-            {doc.formula.map((l) => <option key={l.key} value={l.key}>{l.name}</option>)}<StaleOption value={r.second} keys={doc.formula.map((l) => l.key)} doc={doc} /></select></label>
+            {doc.formula.map((l) => <option key={l.key} value={l.key}>{lineName(doc, l)}</option>)}<StaleOption value={r.second} keys={doc.formula.map((l) => l.key)} doc={doc} /></select></label>
           <label>Lowest ratio<Decimal label={`Ratio ${n + 1} lowest`} value={r.low} onChange={(v) => put(list.map((x, j) => (j === n ? { ...x, low: v } : x)))} /></label>
           <label>Highest ratio<Decimal label={`Ratio ${n + 1} highest`} value={r.high} onChange={(v) => put(list.map((x, j) => (j === n ? { ...x, high: v } : x)))} /></label>
           <button type="button" className="link dark small" onClick={() => put(list.filter((_, j) => j !== n))}>Remove</button>
@@ -216,7 +216,7 @@ function AdjustPanel({ doc, line, onChange, problems, onAnswer }: { doc: MasterD
                 <label className="check"><input type="checkbox" checked={!!a.content.partLots} onChange={(e) => put({ ...a, content: { ...a.content!, partLots: e.target.checked || undefined } })} />The quantity may come from more than one lot</label>
                 <label>A second API in the same material<select aria-label="Second API" value={a.content.second?.line ?? ''}
                   onChange={(e) => put({ ...a, content: { ...a.content!, second: e.target.value ? { line: e.target.value, low: a.content!.second?.low ?? '95.0', high: a.content!.second?.high ?? '105.0' } : undefined } })}>
-                  <option value="">(none)</option>{doc.formula.filter((l) => l.key !== line.key && l.role === 'api').map((l) => <option key={l.key} value={l.key}>{l.name}</option>)}
+                  <option value="">(none)</option>{doc.formula.filter((l) => l.key !== line.key && l.role === 'api').map((l) => <option key={l.key} value={l.key}>{lineName(doc, l)}</option>)}
                   <StaleOption value={a.content.second?.line} keys={doc.formula.filter((l) => l.key !== line.key && l.role === 'api').map((l) => l.key)} doc={doc} /></select></label>
                 {a.content.second && <label>It may deliver (% of its target)<span className="row">
                   <Decimal label="Second API lowest" value={a.content.second.low} onChange={(v) => put({ ...a, content: { ...a.content!, second: { ...a.content!.second!, low: v } } })} />
@@ -242,7 +242,7 @@ function AdjustPanel({ doc, line, onChange, problems, onAnswer }: { doc: MasterD
           {others.length ? others.map((o) => (
             <label key={o.key} className="check"><input type="checkbox" checked={a.compensates?.includes(o.key) ?? false}
               onChange={(e) => put({ ...a, compensates: e.target.checked ? [...(a.compensates ?? []), o.key] : a.compensates?.filter((k) => k !== o.key) })} />
-              {line.name} makes up for the adjusted quantity of {o.name}</label>
+              {lineName(doc, line)} makes up for the adjusted quantity of {lineName(doc, o)}</label>
           )) : !stale.length && <p className="muted small">No adjusted material to compensate.</p>}
           {/* Fix S5: a ticked line that is no longer an adjusted line of the formula (removed, or no longer adjusted) is listed
               ticked, so the author can untick it (the master check refuses it). */}
