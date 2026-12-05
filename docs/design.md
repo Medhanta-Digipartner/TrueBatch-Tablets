@@ -44,6 +44,11 @@ answering) or **ok**.
   `source_ref` as before, and the number then flows back as above. QA's release and rejection wait until every such
   note is closed here or sent and filed in Deviations; closed-here notes show with who, when and why on the step, the
   batch screen, QA's review and the PDF. Production approval does not wait for the decision.
+- **For the GMP auditor** (audit views round 2, 5 Dec 2026; `0047`, Packing `0116`; new last columns only, nothing
+  stored): `deviation_note_v1` adds `decision_reason` (the reason typed with closing here or sending; an older send may
+  have none), `decided_at` and `decided_by` (closed here: the name printed on the e-signature; sent: the person's name,
+  sending is not signed), null while open and for a note with a number; `equipment_use_v1` adds `equipment_master_id`,
+  the master-data id the machine or room was pulled with, so readers need not match codes across products.
 - **QMS** (`change_v1`, planned): the change control at approval must exist and be QA-approved, in a step of
   `CHANGE_STEPS`, and its products must name the master's product (code or name, without case); one that names no
   product is taken with a warning to QA. By hand: another person makes the version effective.

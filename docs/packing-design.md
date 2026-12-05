@@ -82,6 +82,8 @@ QA release of the packed batch. Built the Logbook way, as TrueBatch Tablets is.
   `truebatch_packing:note:<id>`), so the Deviations system files packing's notes too (late periodic checks).
   `0110` (whole-suite run, S17): a use of the line or a room starts when it was first recorded on a step, not at that
   step's start (as TrueBatch Tablets' `0016`).
+  `0116` (audit views round 2, as TrueBatch Tablets' `0047`): `deviation_note_v1` adds `decision_reason`, `decided_at`
+  and `decided_by` at the end; `equipment_use_v1` adds `equipment_master_id` (the master-data id the line or room was pulled with).
   **The bulk batch's open deviations** (whole-suite run, S24): QA's review and the packing record PDF list the
   deviations of the bulk batch packed that are still open, read through TrueBatch Tablets' `deviation_note_v1` of the
   bulk batch (a note's number, or the deviation Deviations filed from a note without one) and the Deviations system's
