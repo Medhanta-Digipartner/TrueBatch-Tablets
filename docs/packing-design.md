@@ -103,6 +103,9 @@ QA release of the packed batch. Built the Logbook way, as TrueBatch Tablets is.
   takes them off the batch's issues of that lot, the last first, never below 0: same columns and rows, MMS shows the
   returned material available again with no change there. Shared with TrueBatch Tablets (`db/migrations/0012`,
   `shared/engine/stock.ts`); see docs/design.md.
+- **Published for the auditor (round 3)**: `pack_v1`, one row per packing master version in force or once in force: the
+  pack product and its bulk product (master-data codes, as QLIMS names them), pack type, units per pack, packs per
+  carton, destination and the packing batches QA released of it, for stability coverage per pack type.
 
 ## Left for later
 - An issue screen (as for TrueBatch Tablets, batches are issued through the API for now) and a read-only line display.
