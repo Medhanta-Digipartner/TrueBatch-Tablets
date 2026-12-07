@@ -19,7 +19,7 @@ import { plantText } from '../../../shared/plant-time.js';
 import { outOfLimitsThen } from '../../../shared/engine/plain.js';
 import { dispensingRooms, emptyNote, inLogbook, machineRefusal, roomRefusal } from '../../../shared/engine/picks.js';
 import { materialLines } from '../../../shared/master/schema.js';
-import { countWords, perPackText, unitName } from '../../../shared/engine/stock.js';
+import { countWords, lotsOf, perPackText, TOP_UP, unitName } from '../../../shared/engine/stock.js';
 import { counts, WEIGHED } from '../../../shared/engine/dispense.js';
 import { neededText, tickText, trainingOf, trainingText, type Skill, type Training } from '../../../shared/engine/training.js';
 
@@ -82,7 +82,7 @@ export function StepScreen({ me, d, blocks, row, now, reload }: { me: Me; d: Bat
   const fields = [...shownFields.map((f) => (limited.has(f.name) ? { ...f, optional: false } : f)), ...row.handFields];
   const line = Object.values(st.settings).find((v): v is { formula: string } => typeof v === 'object' && 'formula' in v);
   const material = line && materialLines(doc).find((l) => l.key === line.formula)?.materialItemId;
-  const { items: lots, loading: lotsLoading } = useLinkedRead<{ lotNumber: string }>(block.fields.some((f) => f.kind === 'lot') && material ? `/api/mms/lots?material=${encodeURIComponent(material)}&batch=${d.batch.id}&step=${encodeURIComponent(row.id)}` : null, 'lots');
+  const { items: lots, loading: lotsLoading } = useLinkedRead<OfferedLot>(block.fields.some((f) => f.kind === 'lot') && material ? `/api/mms/lots?material=${encodeURIComponent(material)}&batch=${d.batch.id}&step=${encodeURIComponent(row.id)}` : null, 'lots');
   // The material's unit in master data, as MMS and the refusals name it: a count is shown as master data names it (nos).
   // The step's values wait for it, so a count never reads "units" first and "nos" a moment later.
   const [mdOf, setMdUnit] = useState<{ of: string; unit: string | null } | null>(null);
@@ -232,7 +232,27 @@ export function StepScreen({ me, d, blocks, row, now, reload }: { me: Me; d: Bat
       await post('record', { values, reason });
     }
   };
-  const record = async (name: string, raw: unknown) => { await recordValues({ [name]: raw }); await reload(); };
+  // P-17: a quantity issued the step's lot cannot cover (not_in_stock) is offered a top-up from more lots (TopUp).
+  const [short, setShort] = useState<{ lot: string; issued: string } | null>(null);
+  const record = async (name: string, raw: unknown) => {
+    try { await recordValues({ [name]: raw }); } catch (e) {
+      const lot = lotField && name === lotField.name ? raw : lotField ? row.values[lotField.name] : undefined;
+      const was = row.values.issued;
+      const issued = name === 'issued' ? raw : was && typeof was === 'object' && !Array.isArray(was) && 'value' in was ? was.value : undefined;
+      if (e instanceof ApiError && e.code === 'not_in_stock' && TOP_UP.includes(block.id) && lots.length && typeof lot === 'string' && typeof issued === 'string') setShort({ lot, issued });
+      throw e;
+    }
+    setShort(null);
+    await reload();
+  };
+  const topUp = async (lotNumbers: string[]) => { await recordValues({ lots: lotNumbers, issued: short!.issued }); setShort(null); await reload(); };
+  const lotsRecorded = lotsOf(row.values) && (
+    <div className="fl-field">
+      <div className="lbl"><span>{fieldLabel(block.fields, 'lots')}</span></div>
+      <div className="recorded"><span>{valueText(row.values.lots, mdUnit)}</span></div>
+      {row.source.lots && <p className="muted small">{sourceWords(row.source.lots)}</p>}
+    </div>
+  );
 
   const rounds = d.steps.filter((s) => same(s.key, row.key));
   const repeatUntil = st.flow.kind === 'repeat-until';
@@ -353,7 +373,9 @@ export function StepScreen({ me, d, blocks, row, now, reload }: { me: Me; d: Bat
               <table className="recorded-table"><thead><tr><th>Field</th><th>Value</th><th>Recorded by</th></tr></thead>
                 <tbody>{fields.filter((f) => row.values[f.name] !== undefined).map((f) => (
                   <tr key={f.name}><td>{f.label}<small className="muted"> {sourceWords(row.source[f.name])}</small></td><td className="v">{valueText(row.values[f.name], mdUnit)}</td><td>{by[f.name] ? `${by[f.name]!.personName}, ${plainClock(by[f.name]!.at)}` : '—'}</td></tr>
-                ))}</tbody></table>
+                ))}
+                {lotsOf(row.values) && <tr><td>{fieldLabel(block.fields, 'lots')}<small className="muted"> {sourceWords(row.source.lots)}</small></td><td className="v">{valueText(row.values.lots, mdUnit)}</td><td>{by.lots ? `${by.lots.personName}, ${plainClock(by.lots.at)}` : '—'}</td></tr>}
+                </tbody></table>
               {handEntered(row.source) && <p className="notice warn">Entered by hand because a link is off or down: check each value against the status label, the lot label and the QC report.</p>}
               {fields.filter((f) => row.values[f.name] !== undefined).map((f) => <Replaced key={f.name} h={history} field={f.name} names={names} label={f.label} mdUnit={mdUnit} />)}
               {!can('check') && !d.batch.terminated && <p className="notice info">{involved ? 'You performed or recorded this step: a second person checks it on their own device.' : 'Waiting for a second person to check this step.'}</p>}
@@ -366,6 +388,8 @@ export function StepScreen({ me, d, blocks, row, now, reload }: { me: Me; d: Bat
                 refused={takeRefused} onAgain={() => { setTakeRefused(null); setReadMms((n) => n + 1); }}
                 onTake={() => void run(async () => { setTakeRefused(null); try { await recordValues({ dispense: 'mms' }); } catch (e) { setTakeRefused(plainError(e)); } })} />}
               {fields.map(fieldView)}
+              {lotsRecorded}
+              {short && can('record') && <TopUp short={short} lots={lots} unit={shownUnit(block.fields.find((f) => f.name === 'issued')!)} busy={busy} onTopUp={topUp} onCancel={() => setShort(null)} />}
             </section>
           )}
         </div>
@@ -484,6 +508,48 @@ export function StepScreen({ me, d, blocks, row, now, reload }: { me: Me; d: Bat
 /** The signer's training in the step's skill, as Recruitment answered when the dialog opened. */
 type TrainingRead = { skill: Skill; link: 'ok' | 'absent' | 'down'; ok: boolean; training?: Training; message?: string };
 /** MMS's weighings for the line, as MMS recorded them on its balances, and "Take from MMS" (pull, don't type). */
+/** A lot MMS offers for the step (GET /api/mms/lots): what is left of it for this product, in its unit (null: not known). */
+type OfferedLot = { lotNumber: string; expiryDate?: string | null; left?: string | null; unit?: string | null };
+/**
+ * P-17: the step's lot cannot cover the quantity issued: top up from more released lots of the material MMS offers,
+ * first expiry first (FEFO). The server issues all that is left of the step's lot and the rest from the lots picked
+ * here, in that order; a lot that cannot cover the rest asks for one more.
+ */
+function TopUp({ short, lots, unit, busy, onTopUp, onCancel }: { short: { lot: string; issued: string }; lots: OfferedLot[]; unit: string; busy: boolean;
+  onTopUp: (lots: string[]) => Promise<void>; onCancel: () => void }) {
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [error, setError] = useState('');
+  const sameLot = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  const day = (l: OfferedLot) => l.expiryDate ?? '9999-12-31';
+  const offered = lots.filter((l) => !sameLot(l.lotNumber, short.lot) && !chosen.some((c) => sameLot(c, l.lotNumber)) && (l.left == null || Number(l.left) > 0))
+    .sort((a, b) => (day(a) < day(b) ? -1 : day(a) > day(b) ? 1 : 0));
+  const take = async (lot: string) => {
+    const next = [...chosen, lot];
+    setError('');
+    try { await onTopUp([short.lot, ...next]); } catch (e) { setChosen(next); setError(plainError(e)); }
+  };
+  return (
+    <div className="fl-field" role="group" aria-label="Top up from another lot">
+      <div className="lbl"><span>Top up from another lot</span></div>
+      <p className="muted small">Lot {short.lot} cannot cover {short.issued} {unit}: all that is left of it is issued, the rest from {chosen.length ? `lot ${chosen.join(', lot ')}, then ` : ''}the lot you pick. First expiry first (FEFO).</p>
+      {offered.length === 0 ? <p className="muted">MMS offers no other released lot of this material with stock left: issue less, or raise a deviation.</p> : (
+        <div className="picks">
+          {offered.map((l, i) => (
+            <button key={l.lotNumber} type="button" disabled={busy} onClick={() => void take(l.lotNumber)}>
+              <b>{l.lotNumber}</b><small>{l.expiryDate ? `expiry ${plantText(l.expiryDate)}` : 'no expiry'}{l.left != null ? ` · ${Number(l.left).toLocaleString('en-IN')} ${l.unit ?? ''} left` : ''}{i === 0 ? ' · first expiry' : ''}</small>
+            </button>
+          ))}
+        </div>
+      )}
+      {error && <p className="field-error" role="alert">{error}</p>}
+      <div className="recorded">
+        {chosen.length > 0 && <button type="button" onClick={() => { setChosen([]); setError(''); }}>Start again</button>}
+        <button type="button" onClick={onCancel}>Cancel</button>
+      </div>
+    </div>
+  );
+}
+
 function MmsWeighings({ r, unit, can, busy, refused, onAgain, onTake }: { r: DispenseRead; unit: string; can: boolean; busy: boolean; refused: string | null; onAgain: () => void; onTake: () => void }) {
   const live = r.rows.filter(counts);
   return (

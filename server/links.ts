@@ -157,26 +157,35 @@ async function readLot(q: Sql, v: View, lotNumber: string): Promise<LotRead | nu
  */
 export const LOT_LOCK_KEY = (lotNumber: string) => `medhanta-lot:${lotNumber.trim().toLowerCase()}`;
 export interface LotLock { lot: LotRead | null; release: () => Promise<void> }
+/**
+ * P-17: the locks of several lots (a top-up issue), on the one connection kept for them (a link has few), taken in the
+ * order of their keys so two issues of the same lots never wait on each other; each lot read again on it, in the order given.
+ */
+export interface LotsLock { lots: (LotRead | null)[]; release: () => Promise<void> }
+const lockLots = (l: Link, lotNumbers: readonly string[]) => l.read(async (q, v): Promise<LotsLock> => {
+  const keys = [...new Set(lotNumbers.map(LOT_LOCK_KEY))].sort();
+  const c = await q.reserve();
+  const taken: string[] = [];
+  const release = async () => {
+    try { for (const k of taken.reverse()) await c`select pg_advisory_unlock(hashtextextended(${k}, 0))`; } catch { /* the session ends the locks too */ } finally { c.release(); }
+  };
+  try {
+    for (const k of keys) { await c`select pg_advisory_lock(hashtextextended(${k}, 0))`; taken.push(k); }
+    const lots: (LotRead | null)[] = [];
+    for (const lot of lotNumbers) lots.push(await readLot(c as unknown as Sql, v, lot));
+    return { lots, release };
+  } catch (e) {
+    await release();
+    throw e;
+  }
+});
 export const mmsClient = (l: Link) => ({
   lot: (lotNumber: string) => l.read((q, v) => readLot(q, v, lotNumber)),
-  lockLot: (lotNumber: string) => l.read(async (q, v): Promise<LotLock> => {
-    const c = await q.reserve();
-    try {
-      await c`select pg_advisory_lock(hashtextextended(${LOT_LOCK_KEY(lotNumber)}, 0))`;
-    } catch (e) {
-      c.release();
-      throw e;
-    }
-    const release = async () => {
-      try { await c`select pg_advisory_unlock(hashtextextended(${LOT_LOCK_KEY(lotNumber)}, 0))`; } catch { /* the session ends the lock too */ } finally { c.release(); }
-    };
-    try {
-      return { lot: await readLot(c as unknown as Sql, v, lotNumber), release };
-    } catch (e) {
-      await release();
-      throw e;
-    }
-  }),
+  lockLot: async (lotNumber: string): Promise<Read<LotLock>> => {
+    const r = await lockLots(l, [lotNumber]);
+    return r.state === 'ok' ? { state: 'ok', value: { lot: r.value.lots[0] ?? null, release: r.value.release } } : r;
+  },
+  lockLots: (lotNumbers: readonly string[]) => lockLots(l, lotNumbers),
   // Dispensing in MMS (owner, 29 Nov 2026): MMS's weighings against one line of a batch (report.dispense_v1, one row per
   // weighing, several per line; cancelled ones too, the app leaves them out). 'none': MMS publishes no dispense_v1, or
   // TrueBatch may not read it (the platform grants it only where the manifest reads it): dispensing is not done in MMS,

@@ -64,7 +64,8 @@ export function handFields(fields: readonly BlockField[], source: Record<string,
 /** What people saw for a recorded name: a field's label, or a label question's ("machine.clean"), whatever the link is now. */
 export function fieldLabel(fields: readonly BlockField[], name: string): string {
   const f = fields.find((x) => x.name === name) ?? fields.find((x) => name.startsWith(`${x.name}.`));
-  if (!f) return name;
+  // P-17: the lots of a top-up issue (values.lots, shared/engine/stock.ts).
+  if (!f) return name === 'lots' ? 'Lots issued (top-up)' : name;
   return f.name === name ? f.label : QUESTIONS[f.kind]?.(f).find((q) => q.name === name)?.label ?? name;
 }
 /** A step with a value entered by hand needs a second-person check, whatever the master says. */

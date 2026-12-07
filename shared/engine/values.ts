@@ -11,7 +11,8 @@ import type { Source } from './links.js';
 import { stepPlace } from './batch.js';
 
 /** A recorded value: a number with its unit, a list of them, a text (yes/no, choice, lot, time) or a picked item (with its type, room and the room's area). */
-export type Value = { value: string; unit: string } | { value: string; unit: string }[] | string
+// A list: readings; P-17, a top-up issue's lots (values.lots: each lot with its part of the quantity issued).
+export type Value = { value: string; unit: string } | { value: string; unit: string; lot?: string }[] | string
   | { itemId: string; code: string; name: string; version: number; type?: string | null; room?: string | null; area?: string | null };
 
 /** A template's outcome as stored in the event payload: decimals as full-precision text, with the worked line. */

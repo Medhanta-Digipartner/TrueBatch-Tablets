@@ -5,7 +5,7 @@ import { findUnit } from '../shared/templates/index.js';
 import type { Content, TDocumentDefinitions } from 'pdfmake/interfaces.js';
 import { findBlock, labelled, type Block } from '../shared/blocks/index.js';
 import { materialLines, type FormulaLine, type MasterDoc, type Step } from '../shared/master/schema.js';
-import { batchView, deviations, exceptions, exceptionText, NOTE_EVENTS, deviationNumber, deviationText, fieldLabel, handFields, lateItems, lineQuantity, notYetText, cutShort, terminatedText, TERMINATED_STATE, openSteps, PROVIDER_NAME, deviationStatusWords, stepTitle, unitName, countWords, groupedNumbers, headline, limitOf, withoutVerdict, statusWords, CERTIFICATE, handWhy, perPackText, trainingOf, trainingText, trainingTyped, skillText, bulkCheckedText, bulkNotCheckedText, bulkOpenText, qcReportText, requestWords, roomLines, ROOM_CLEARANCE, type BulkDeviations, type DeviationStatus, type EventKind, type Source, type Stored, type StepView, type Value, outOfLimitsThen } from '../shared/engine/index.js';
+import { batchView, deviations, exceptions, exceptionText, NOTE_EVENTS, deviationNumber, deviationText, fieldLabel, handFields, lateItems, lineQuantity, notYetText, cutShort, terminatedText, TERMINATED_STATE, openSteps, PROVIDER_NAME, deviationStatusWords, stepTitle, unitName, countWords, groupedNumbers, headline, limitOf, withoutVerdict, statusWords, CERTIFICATE, handWhy, perPackText, trainingOf, trainingText, trainingTyped, skillText, bulkCheckedText, bulkNotCheckedText, bulkOpenText, qcReportText, requestWords, roomLines, ROOM_CLEARANCE, lotsOf, type BulkDeviations, type DeviationStatus, type EventKind, type Source, type Stored, type StepView, type Value, outOfLimitsThen } from '../shared/engine/index.js';
 import type { LoadedBatch } from './routes/batches.js';
 import { Dec, roundedText } from '../shared/templates/index.js';
 import { pageFrame, plant, runs } from './pdf.js';
@@ -38,6 +38,8 @@ const isItem = (v: Value): v is { itemId: string; code: string; name: string; ve
 const oneOf = (value: string, unit: string) => (Number(value) === 1 && unit !== 'nos' && /[^s]s$/.test(unit) && findUnit(unit)?.kind === 'count' ? unit.slice(0, -1) : unit);
 export function valueText(v: Value | undefined, stockUnit?: string): string {
   if (v === undefined) return '—';
+  // P-17: the lots of a top-up issue, each with its part ("Lot A: 12554 nos + lot B: 7446 nos").
+  if (Array.isArray(v) && v.some((x) => x.lot)) return v.map((x) => `${x.lot === v[0]!.lot ? 'Lot' : 'lot'} ${x.lot}: ${valueText({ value: x.value, unit: x.unit }, stockUnit)}`).join(' + ');
   if (Array.isArray(v)) return v.map((x) => x.value).join(', ') + (v[0]?.unit ? ` ${unitName(v[0].unit, stockUnit)}` : '');
   // Master data's version of a machine or room stays in the event; the record names the item (owner, 17 Nov 2026).
   if (isItem(v)) return `${v.code} · ${v.name}`;
@@ -125,7 +127,9 @@ export function batchRecordDoc(r: RecordInput, by: string, printedAt = new Date(
   const naming = (v: StepView, key: string, block: string) => stepOf(v).block.id === block && Object.values(stepOf(v).settings).some((x) => typeof x === 'object' && 'formula' in x && x.formula === key);
   if (doc.pack) content.push(heading('Packing materials'), table([150, 70, 60, '*', '*'], ['Material', 'Kind', 'Quantity', 'Lots and quantities issued', 'Reconciliation'], doc.pack.materials.map((m) => [
     small(`${m.code} · ${m.name}`), small(`${m.kind}${m.printed ? ', printed' : ''}${m.coded ? ', coded' : ''}`), small(perPackText(m, r.units?.get(m.materialItemId))),
-    small(steps.filter((v) => naming(v, m.key, 'pack-material-issue')).map((v) => `${v.values.lot === undefined ? 'not issued' : `Lot ${valueText(v.values.lot)}: ${valueText(v.values.issued, unitOf(v))}`} · ${stepName(v)}`).join('\n') || notYet('issued')),
+    // P-17: a top-up issue: each lot with its part, then the quantity issued.
+    small(steps.filter((v) => naming(v, m.key, 'pack-material-issue')).map((v) => `${v.values.lot === undefined ? 'not issued'
+      : lotsOf(v.values) ? `${valueText(v.values.lots, unitOf(v))} = ${valueText(v.values.issued, unitOf(v))}` : `Lot ${valueText(v.values.lot)}: ${valueText(v.values.issued, unitOf(v))}`} · ${stepName(v)}`).join('\n') || notYet('issued')),
     // A count in master data's name for it (nos), as the per-pack column; the verdict once, after the line.
     small(steps.filter((v) => naming(v, m.key, 'printed-reconciliation')).map((v) => {
       const rec = v.results.reconciliation;
@@ -151,6 +155,8 @@ export function batchRecordDoc(r: RecordInput, by: string, printedAt = new Date(
         if (!net) return `${notYet('weighed')} · ${stepName(v)}`;
         // The target: the weighing's own, or the lubricant re-scaled to the actual granules.
         const target = v.results.target?.ok ? v.results.target : v.results.rescaled?.ok ? v.results.rescaled : undefined;
+        // P-17: a device assembly's components from a top-up issue: the lots issued, then the components used.
+        if (lotsOf(v.values)) return `${valueText(v.values.lots, unitOf(v))} issued; used ${endOf(net)} · ${stepName(v)}`;
         return `Lot ${valueText(v.values.lot)}: ${endOf(net)}${target ? ` (target ${endOf(target)})` : ''} · ${stepName(v)}`;
       }).join('\n') || '—')];
   })));

@@ -19,7 +19,7 @@ import { blocking, masterChecks } from '../../shared/master/checks.js';
 import type { MasterDoc } from '../../shared/master/schema.js';
 import { Dec } from '../../shared/templates/index.js';
 import {
-  ACTIONS, BATCH_ACTIONS, NOTE_ACTIONS, NOTE_EVENTS, CERTIFICATE, DEVIATION_DONE, LINK_OF, bulkRefusal, MATERIAL_USE, batchRefusal, filedKey, inLotUnit, lotLeftRefusal, issuedTyped, issuedLots, bulkLeft, lotPickOrder, returnProblems, returnsOf, usedQuantity, usesOfLot, takenFromMms, stepLabel, stepPlace, stepTitle, handFields, isHand, batchView, doneProblems, limitedMissing, evaluate, lateItems, timerNotes, openSteps, parseKey, readValue, refusal, review, timers,
+  ACTIONS, BATCH_ACTIONS, NOTE_ACTIONS, NOTE_EVENTS, CERTIFICATE, DEVIATION_DONE, LINK_OF, bulkRefusal, MATERIAL_USE, TOP_UP, lotsOf, lotShares, splitIssue, batchRefusal, filedKey, inLotUnit, lotLeftRefusal, issuedTyped, issuedLots, bulkLeft, lotPickOrder, returnProblems, returnsOf, usedQuantity, usesOfLot, takenFromMms, stepLabel, stepPlace, stepTitle, handFields, isHand, batchView, doneProblems, limitedMissing, evaluate, lateItems, timerNotes, openSteps, parseKey, readValue, refusal, review, timers,
   trainingCheck, trainingTyped, undoRefusal, outOfLimitsChange, fieldLabel, coaText, resultText, inProcessText, isPick, keyId, labRequestId, labAsked, labTests, ipcCodes, currentValues, endsTheRounds, requestRound, type Training,
   anotherClearance, clearsRoom, roomLines, roomNotCleared, roomOfValue, chargeLots, chargeLotRefusal,
   type Action, type BatchAction, type BatchEvent, type BulkChecked, type BulkDeviation, type BulkIssue, type BulkDeviations, type DeviationStatus, type LinkState, type Source, type StageView, type Stored, type StepEvent, type StepKey, type StepView, type Timer, type Value,
@@ -282,6 +282,36 @@ async function readValues(app: FastifyInstance, tx: Tx, doc: MasterDoc, key: Ste
       mmsDown = d?.state === 'down';
     }
   }
+  // P-17: a top-up issue ({ lots: [the step's lot, the lots it tops up from] }): the step's lot is read as any lot, the
+  // others are released lots of the step's material read from MMS now, never typed (MMS gives what is left of each);
+  // the route splits the quantity issued over them (topUpLots). One lot recorded again: the top-up lots go with it; a
+  // new quantity issued: split again over the same lots.
+  let topUp: string[] | null = null;
+  const lotField = block.fields.find((f) => f.kind === 'lot');
+  if ('lots' in raw) {
+    const { lots: given, ...rest } = raw;
+    raw = rest;
+    if (!TOP_UP.includes(block.id) || !lotField) throw new StepError(400, 'invalid_values', ['There is no field lots']);
+    const list = Array.isArray(given) ? given.map((x) => (typeof x === 'string' ? x.trim() : '')) : [];
+    if (list.length < 2 || list.length > 5 || list.some((x) => !x || x.length > 60)) throw new StepError(400, 'invalid_values', ['Lots: give the lot and the lots to top up from (2 to 5 lots).']);
+    if (new Set(list.map((x) => x.toLowerCase())).size < list.length) throw new StepError(400, 'invalid_values', ['Lots: give each lot once.']);
+    raw = { ...raw, [lotField.name]: list[0] };
+    topUp = list;
+    const shown: string[] = [];
+    for (const lot of list.slice(1)) {
+      const p = await pullLot(app, doc, step, block, lot, current.values, now, PLANT_TZ);
+      if (isHand(p.source)) { problems.push(TOP_UP_DOWN); break; }
+      problems.push(...p.problems);
+      shown.push(p.source.shown);
+      source.lots = { from: 'mms', asOf: p.source.asOf, shown: `top-up from ${shown.join('; ')}` };
+    }
+  } else if (lotField && lotsOf(current.values)) {
+    if (lotField.name in raw) cleared.push('lots');
+    else if ('issued' in raw) {
+      topUp = lotsOf(current.values)!.map((x) => x.lot);
+      if (current.source.lots) source.lots = current.source.lots;
+    }
+  }
   // 1. the linked values: machines, rooms and lots
   for (const [name, x] of Object.entries(raw)) {
     const f = block.fields.find((y) => y.name === name);
@@ -393,11 +423,13 @@ async function readValues(app: FastifyInstance, tx: Tx, doc: MasterDoc, key: Ste
     }
     out[name] = v as Value;
   }
+  if (topUp && lotField && isHand(source[lotField.name]) && !problems.includes(TOP_UP_DOWN)) problems.push(TOP_UP_DOWN);
   if (problems.length) throw new StepError(400, 'invalid_values', problems);
   if (fromMms) { const t = takenValues(fromMms); Object.assign(out, t.values); Object.assign(source, t.source); }
   if (mmsDown) for (const n of ['gross', 'tare']) if (out[n] !== undefined && !source[n]) source[n] = { from: 'hand', link: 'mms', state: 'down' };
-  return { values: out, source, cleared };
+  return { values: out, source, cleared, topUp };
 }
+const TOP_UP_DOWN = 'A top-up from another lot is read from MMS, and MMS does not answer now: issue from one lot, or raise a deviation.';
 
 const withoutKeys = <T>(o: Record<string, T>, keys: readonly string[]) => Object.fromEntries(Object.entries(o).filter(([k]) => !keys.includes(k)));
 
@@ -537,7 +569,7 @@ async function stockUnit(app: FastifyInstance, doc: MasterDoc, key: StepKey): Pr
  * the live count is what is available.
  * Loop round 3 (1 Dec 2026, lot PKG-ALU-BL P26-0027 at −0.428 kg: Capsules Packing issued 0.455 kg 9 s after Tablets
  * Packing left 0.027 kg): the live count takes off every linked TrueBatch product's use now (their material_use_v1,
- * links.siblings), and the check runs under MMS's lock of the lot (links.mms.lockLot), held until this transaction has
+ * links.siblings), and the check runs under MMS's lock of the lot (links.mms.lockLots), held until this transaction has
  * committed (`held`: the route releases it after the commit): an issue of the same lot by any product, or by MMS, waits
  * and then counts this one. No two issues can both pass on the last stock. MMS not answering the lock in time: refused,
  * try again.
@@ -548,27 +580,55 @@ const isWeighing = (block: { id: string; version: number }) => findBlock(block)?
 async function stockProblem(app: FastifyInstance, tx: Tx, l: LoadedBatch, v: StepView, values: Record<string, Value>, results: Record<string, Stored>,
   source: Record<string, Source>, held: Held): Promise<string | null> {
   const st = l.doc.stages[v.key.stage]!.steps[v.key.step]!;
-  const lot = values.lot;
-  if (!MATERIAL_USE.includes(st.block.id) || typeof lot !== 'string' || !source.lot || isHand(source.lot)) return null;
+  if (!MATERIAL_USE.includes(st.block.id) || typeof values.lot !== 'string' || !source.lot || isHand(source.lot)) return null;
   // Weights taken from MMS dispensing are already off the lot in MMS: not asked of it again.
   if (takenFromMms(source)) return null;
   const q = usedQuantity(l.doc, st, values, results, openSteps(l.doc, l.events, l.now).steps);
   if (!q) return null;
-  const locked = await app.links.mms.lockLot(lot);
-  if (locked.state === 'down' && (await app.links.mms.lot(lot)).state === 'ok') return `Lot ${lot} is being issued by another product or by MMS just now; try again in a moment.`;
+  // P-17: each lot of a top-up issue for its part, all of them under MMS's locks (links.mms.lockLots).
+  const shares = lotShares(values, q);
+  const many = shares.length > 1;
+  const lots = shares.map((x) => x.lot);
+  const locked = await app.links.mms.lockLots(lots);
+  if (locked.state === 'down' && (await app.links.mms.lot(lots[0]!)).state === 'ok') {
+    return `${many ? `Lots ${lots.join(' and ')} are` : `Lot ${lots[0]} is`} being issued by another product or by MMS just now; try again in a moment.`;
+  }
   if (locked.state !== 'ok') return null;
   held.push(locked.value.release);
-  const r = locked.value.lot;
-  if (!r?.stock || !r.unit) return null;
-  const unit = r.unit;
-  const want = inLotUnit(q, unit);
-  if (!want) return null;
-  const left = (await lotsLeft(tx, [{ ...r, lotNumber: lot }], { batch: l, step: v.id }, await othersUse(app, [lot], [{ lotNumber: lot, unit }]))).get(lot.toLowerCase());
-  const available = left?.left;
-  if (!available) return null;
-  if (want.lte(available)) return null;
-  // D10 (screen round 3 Dec 2026): said in the unit of the field typed, not the lot's.
-  return lotLeftRefusal(lot, left, unit, (st.block.id === 'pack-material-issue' ? issuedTyped(values) : null) ?? q, q);
+  for (const [i, x] of shares.entries()) {
+    const r = locked.value.lots[i];
+    if (!r?.stock || !r.unit) continue;
+    const unit = r.unit;
+    const want = inLotUnit(x.quantity, unit);
+    if (!want) continue;
+    const left = (await lotsLeft(tx, [{ ...r, lotNumber: x.lot }], { batch: l, step: v.id }, await othersUse(app, [x.lot], [{ lotNumber: x.lot, unit }]))).get(x.lot.toLowerCase());
+    const available = left?.left;
+    if (!available || want.lte(available)) continue;
+    // D10 (screen round 3 Dec 2026): said in the unit of the field typed, not the lot's.
+    const typed = st.block.id === 'pack-material-issue' && !many ? issuedTyped(values) : null;
+    return lotLeftRefusal(x.lot, left, unit, typed ?? x.quantity, x.quantity, many);
+  }
+  return null;
+}
+
+/**
+ * P-17: a top-up issue split over its lots (shared/engine/stock.ts splitIssue), with what is left of each lot for this
+ * step as the stock check counts it (MMS's stock less every TrueBatch product's use), in the unit issued; the lots it
+ * tops up from in FEFO order (MMS's expiry dates).
+ */
+async function topUpLots(app: FastifyInstance, tx: Tx, l: LoadedBatch, v: StepView, values: Record<string, Value>, lots: readonly string[]): Promise<Value> {
+  const issued = issuedTyped(values);
+  if (!issued) throw new StepError(400, 'invalid_values', ['Record the quantity issued first, then the lots to top up from.']);
+  const read = await Promise.all(lots.map((lot) => app.links.mms.lot(lot)));
+  if (read.some((r) => r.state !== 'ok')) throw new StepError(409, 'not_in_stock', [TOP_UP_DOWN]);
+  const rows = read.map((r, i) => ({ ...(r.state === 'ok' ? r.value : null), lotNumber: lots[i]! }));
+  const left = await lotsLeft(tx, rows, { batch: l, step: v.id }, await othersUse(app, [...lots], rows));
+  const split = splitIssue(issued, rows.map((r) => {
+    const w = left.get(r.lotNumber.toLowerCase());
+    return { lot: r.lotNumber, expiry: r.expiryDate ?? null, left: w && r.unit ? inLotUnit({ value: w.left.toString(), unit: r.unit }, issued.unit) : null };
+  }));
+  if ('error' in split) throw new StepError(409, 'not_in_stock', [split.error]);
+  return split.lots;
 }
 
 /**
@@ -605,8 +665,11 @@ async function lotsLeft(q: Sql | Tx, lots: readonly { lotNumber: string; stock?:
   const want = new Map(lots.filter((x) => x.stock && x.unit).map((x) => [x.lotNumber.toLowerCase(), { lot: x, used: new Dec(0), mine: new Dec(0) }]));
   const out = new Map<string, { left: Dec; stock: Dec; used: Dec; others: Dec; all: Dec | null }>();
   if (!want.size) return out;
+  // P-17: a lot a top-up issue took (values.lots) too.
   const ids = await q<{ id: number }[]>`select distinct batch_id::int as id from step_events
-    where kind in ('value', 'corrected') and lower(payload->'values'->>'lot') = any(${[...want.keys()]})`;
+    where kind in ('value', 'corrected') and (lower(payload->'values'->>'lot') = any(${[...want.keys()]})
+      or exists (select 1 from jsonb_array_elements(case when jsonb_typeof(payload->'values'->'lots') = 'array' then payload->'values'->'lots' else '[]' end) x
+        where lower(x->>'lot') = any(${[...want.keys()]})))`;
   for (const { id } of ids) {
     const b = id === here?.batch.batch.id ? here.batch : (await loadBatch(q, id))!;
     const steps = openSteps(b.doc, b.events, b.now).steps;
@@ -1112,6 +1175,7 @@ export function batchRoutes(app: FastifyInstance, sql: Sql) {
           const uses: number[] = [];
           if (b.values) {
             const typed = await readValues(app, tx, l.doc, key, b.values, l.now, v, l.batch.batchNo, l.events);
+            if (typed.topUp) typed.values.lots = await topUpLots(app, tx, l, v, { ...v.values, ...typed.values }, typed.topUp);
             // Loop round 2 (1 Dec 2026): a value of the previous lot the new lot has none of goes with the lot change (pullLot).
             const values = { ...withoutKeys(v.values, typed.cleared), ...typed.values };
             payload = { values: typed.values, ...(typed.cleared.length ? { cleared: typed.cleared } : {}), results: evaluate(l.doc, l.events, key, values, uses), uses,
