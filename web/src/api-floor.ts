@@ -216,6 +216,8 @@ const isItem = (v: Value): v is { itemId: string; code: string; name: string; ve
 /** A recorded value in words; `stockUnit`: master data's unit of the step's material, its name shown for the same unit (nos for units). */
 export function valueText(v: Value | undefined, stockUnit?: string | null): string {
   if (v === undefined) return '—';
+  // P-17: the lots of a top-up issue, each with its part.
+  if (Array.isArray(v) && v.some((x) => x.lot)) return v.map((x) => `${x.lot === v[0]!.lot ? 'Lot' : 'lot'} ${x.lot}: ${valueText({ value: x.value, unit: x.unit }, stockUnit)}`).join(' + ');
   if (Array.isArray(v)) return v.map((x) => x.value).join(', ') + (v[0]?.unit ? ` ${unitName(v[0].unit, stockUnit)}` : '');
   if (isItem(v)) return `${v.code} · ${v.name}`;
   if (typeof v === 'object') return `${v.value}${v.unit ? ` ${unitName(v.unit, stockUnit)}` : ''}`;

@@ -79,6 +79,57 @@ export function perPackText(m: { perPack: string; unit: string; kind: string }, 
   if (m.unit === 'units' && packs > 1 && Math.abs(packs * n - 1) < 1e-9) return `1${m.kind === 'other' ? '' : ` ${m.kind}`} per ${packs} packs`;
   return `${m.perPack} ${unitName(m.unit, stockUnit)} per pack`;
 }
+/**
+ * P-17 (r14, the demo plant: 12,554 ampoules left in a lot could not be used, the issue needed more): an issue step of
+ * these blocks takes its quantity from one lot or, when that lot cannot cover it, tops up from more released lots
+ * (MMS, FEFO). values.lots then lists each lot with its part of the quantity issued, the step's lot first; one lot: no
+ * values.lots, as before.
+ */
+export const TOP_UP = ['pack-material-issue', 'device-assembly'];
+export type LotPart = { lot: string; value: string; unit: string };
+/** The lots of a top-up issue (two or more), or null for one lot. */
+export function lotsOf(values: Record<string, Value>): LotPart[] | null {
+  const l = values.lots;
+  return Array.isArray(l) && l.length > 1 && l.every((x) => typeof x.lot === 'string') ? (l as LotPart[]) : null;
+}
+/**
+ * What each lot of a step gives of its quantity used (`used`): one lot all of it; a top-up issue each lot in turn up to
+ * its part, so what went back to stores (returned) comes off the last lot first.
+ */
+export function lotShares(values: Record<string, Value>, used: Q): { lot: string; quantity: Q }[] {
+  const lots = lotsOf(values);
+  if (!lots) return typeof values.lot === 'string' ? [{ lot: values.lot, quantity: used }] : [];
+  let rest = new Dec(used.value);
+  return lots.map((x) => {
+    const take = Dec.max(Dec.min(rest, x.value), 0);
+    rest = rest.minus(take);
+    return { lot: x.lot, quantity: { value: take.toString(), unit: used.unit } };
+  });
+}
+/**
+ * P-17: a top-up issue split over its lots: the step's lot first, the lots it tops up from in FEFO order (first expiry
+ * first, none last); each lot but the last gives what it has left (`left`, in the unit issued; null: MMS gives no
+ * stock), the last the rest (its stock is checked as any lot's). Refused: a lot before the last with nothing left or no
+ * stock in MMS, or lots that cover the issue without the last.
+ */
+export function splitIssue(issued: Q, lots: readonly { lot: string; expiry: string | null; left: Dec | null }[]): { lots: LotPart[] } | { error: string } {
+  const [first, ...more] = lots;
+  if (!first || !more.length) return { error: 'Give the lot and at least one lot to top up from.' };
+  const ordered = [first, ...[...more].sort((a, b) => (a.expiry ?? '9999') < (b.expiry ?? '9999') ? -1 : (a.expiry ?? '9999') > (b.expiry ?? '9999') ? 1 : 0)];
+  let rest = new Dec(issued.value);
+  const out: LotPart[] = [];
+  for (const [i, x] of ordered.entries()) {
+    if (!rest.gt(0)) return { error: `Lot${i > 1 ? 's' : ''} ${ordered.slice(0, i).map((y) => y.lot).join(' and ')} cover${i > 1 ? '' : 's'} the issue: no top-up from lot ${x.lot} is needed.` };
+    if (i === ordered.length - 1) { out.push({ lot: x.lot, value: rest.toString(), unit: issued.unit }); break; }
+    if (x.left === null) return { error: `MMS gives no stock for lot ${x.lot}: issue from it alone, without a top-up.` };
+    if (!x.left.gt(0)) return { error: `Lot ${x.lot} has nothing left; take another lot.` };
+    const take = Dec.min(x.left, rest);
+    out.push({ lot: x.lot, value: take.toString(), unit: issued.unit });
+    rest = rest.minus(take);
+  }
+  return { lots: out };
+}
+
 const stockUnitOf = (v: StepView) => v.events.filter((e) => typeof e.payload.stockUnit === 'string').at(-1)?.payload.stockUnit as string | undefined;
 
 /**
@@ -100,7 +151,8 @@ export function materialUses(doc: MasterDoc, steps: readonly StepView[], returns
     const st = doc.stages[v.key.stage]?.steps[v.key.step];
     if (!st || !MATERIAL_USE.includes(st.block.id) || !done(v) || typeof v.values.lot !== 'string') return [];
     const quantity = usedQuantity(doc, st, v.values, v.results, steps);
-    return quantity ? [{ step: v, lot: v.values.lot, quantity: published(quantity, stockUnitOf(v)) }] : [];
+    // P-17: a top-up issue: one use per lot.
+    return quantity ? lotShares(v.values, quantity).map((x) => ({ step: v, lot: x.lot, quantity: published(x.quantity, stockUnitOf(v)) })) : [];
   });
   const left = new Map<Returned, Dec>(returns.map((r) => [r, new Dec(r.value)]));
   return uses.reverse().map((u) => {
@@ -211,7 +263,7 @@ export function lotPickOrder<T extends { left: string | null; need: string | nul
  * lot's unit; `typed`: the field as typed; `used`: what it takes from the lot (the issued less any returned). A field
  * whose unit is not of the lot unit's kind keeps the lot's unit.
  */
-export function lotLeftRefusal(lot: string, left: { left: Dec; stock: Dec; used: Dec; others: Dec }, lotUnit: string, typed: Q, used: Q): string {
+export function lotLeftRefusal(lot: string, left: { left: Dec; stock: Dec; used: Dec; others: Dec }, lotUnit: string, typed: Q, used: Q, topUp = false): string {
   const inField = inLotUnit({ value: '1', unit: lotUnit }, typed.unit) !== null;
   const unit = inField ? typed.unit : lotUnit;
   const conv = (d: Dec) => (inField ? inLotUnit({ value: d.toString(), unit: lotUnit }, typed.unit)! : d);
@@ -222,6 +274,8 @@ export function lotLeftRefusal(lot: string, left: { left: Dec; stock: Dec; used:
   const extra = inField && typed.unit === used.unit ? Dec.max(new Dec(typed.value).minus(used.value), 0) : new Dec(0);
   // Plain words (owner, 22 Nov 2026): what is left, and what to enter; round 3: whose use it is after.
   const by = left.others.gt(0) ? ` (MMS stock ${n(conv(left.stock))} ${word}, less ${n(conv(left.used.plus(left.others)))} ${word} used by the TrueBatch products)` : '';
+  // P-17: the last lot of a top-up issue gives the rest: one more lot is needed.
+  if (topUp) return `Lot ${lot} has ${left.left.gt(0) ? `only ${n(available)} ${word}` : 'nothing'} left${by}, not the ${n(inField ? new Dec(used.value) : inLotUnit(used, lotUnit) ?? new Dec(used.value))} ${word} it would give; top up from one more lot as well.`;
   return left.left.gt(0) ? `Lot ${lot} has only ${n(available)} ${word} left${by}; enter ${n(available.plus(extra))} or less, or take another lot.`
     : `Lot ${lot} has nothing left${by}; take another lot.`;
 }

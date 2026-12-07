@@ -70,7 +70,12 @@ answering) or **ok**.
   pulled from MMS (a net weight, a packing material issued) may not be more than MMS shows available (owner, 16 Nov
   2026): MMS's balance of the lot (`lot_v1.stock`, in `lot_v1.unit`, MMS D-61) less what this product already used from it as
   its `material_use_v1` gives it (`shared/engine/stock.ts`), checked when it is recorded or corrected and when the
-  step is signed done. An MMS whose `lot_v1` has no stock yet, or a lot typed by hand, is not compared. What the other
+  step is signed done. An MMS whose `lot_v1` has no stock yet, or a lot typed by hand, is not compared. A top-up issue
+  (P-17, round 14: a packing material issue or a device assembly's component the step's lot cannot cover): the step
+  records `values.lots`, each lot with its part of the quantity issued; the step's lot gives all it has left, the
+  lots it tops up from (released lots of the material MMS offers, picked on the screen first expiry first, read from
+  MMS, never typed) the rest; each lot is checked as any lot and `material_use_v1` gives a row per lot (what went back
+  comes off the last lot first). MMS down: one lot only. What the other
   TrueBatch products used of the same lot (bug fix, 18 Nov 2026: a leaflet lot issued by two packing products went
   below 0 in MMS): `lot_v1.stock_after_use` (MMS D-70, platform 1.20.0), the lot's stock after the use by every
   TrueBatch product linked to MMS, this one included, read through `to_jsonb` like `stock` (null on an older view or
