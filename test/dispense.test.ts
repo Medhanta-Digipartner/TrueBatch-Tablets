@@ -213,7 +213,8 @@ beforeAll(async () => {
         ('eq-bal', 'BAL-01', 'instrument', 'clean', true, '{}', '{}'), ('eq-bal2', 'BAL-02', 'instrument', 'clean', true, '{}', '{}'), ('eq-bal3', 'BAL-03', 'instrument', 'clean', true, '{}', '{}');
       insert into ${MMS}.lot_v1 (lot_number, kind, material_master_id, material_code, status, expiry_date, qc_report_ref) values
         ('PVP-1', 'material', '${PVP}', 'MAT-003', 'approved', '2099-01-31', 'QC-26-301'), ('PVP-2', 'material', '${PVP}', 'MAT-003', 'approved', '2099-01-31', 'QC-26-302'),
-        ('API-OK', 'material', 'mat-api', 'MAT-001', 'approved', '2099-01-31', 'QC-26-101'), ('API-2', 'material', 'mat-api', 'MAT-001', 'approved', '2099-01-31', 'QC-26-102');
+        ('API-OK', 'material', 'mat-api', 'MAT-001', 'approved', '2099-01-31', 'QC-26-101'), ('API-2', 'material', 'mat-api', 'MAT-001', 'approved', '2099-01-31', 'QC-26-102'),
+        ('LAC-1', 'material', 'mat-lac', 'MAT-002', 'approved', '2099-01-31', 'QC-26-201'), ('LAC-2', 'material', 'mat-lac', 'MAT-002', 'approved', '2099-01-31', 'QC-26-202');
       insert into ${MMS}.lot_test_v1 (lot_number, report_ref, test, value, unit, basis) values
         ('API-OK', 'QC-26-101', 'Assay', 99.1, '%', 'dried'), ('API-OK', 'QC-26-101', 'LOD', 0.4, '%', 'as is'),
         ('API-2', 'QC-26-102', 'Assay', 98.0, '%', 'dried'), ('API-2', 'QC-26-102', 'LOD', 0.5, '%', 'as is');
@@ -532,6 +533,35 @@ describe('dispensing ahead: the lot MMS picked before the batch record has one (
     expect(u.statusCode, u.body).toBe(200);
     expect((await stepOf(b.id, '1.1.0.1')).values.lot).toBe('API-2');
     expect(await apiReq(b.batchNo)).toMatchObject({ target_lot_number: 'API-2', undo_reason: 'Container label unreadable' });
+  });
+
+  it('live plant fix 7 Dec 2026 (TB260028): a changed pick of a line whose target is not of the lot is published again, so MMS does not wait for ever', async () => {
+    const b = await issue();
+    const lacReq = async () => (await published(b.batchNo)).find((r) => r.line_key === 'lactose')!;
+    const rows = async () => (await t.owner<{ n: number }[]>`select count(*)::int as n from batch_requirement where batch_id = ${b.id} and line_key = 'lactose'`)[0]!.n;
+    // The filler's lot picked while its target is not known (it compensates the API): taken.
+    await pick(b.batchNo, 'lactose', 'LAC-1', '2026-12-01T04:00:00Z');
+    await refreshOpen(t.sql, t.app);
+    expect((await stepOf(b.id, '1.1.1.1')).values.lot).toBe('LAC-1');
+    // The API's lot recorded: the filler's target is known now, and not a target of its lot.
+    await act(b.id, '1.1.0.1', 'start');
+    expect((await record(b.id, '1.1.0.1', { lot: 'API-OK' })).statusCode).toBe(200);
+    const before = await lacReq();
+    expect(before.target_quantity).not.toBeNull();
+    expect(before.target_lot_number).toBeNull();
+    const n = await rows();
+    // MMS changes the pick: TrueBatch takes it; the target is the same, but the line is published again after the pick.
+    await pick(b.batchNo, 'lactose', 'LAC-2', '2026-12-01T05:00:00Z', { change: 'LAC-1 is short' });
+    await refreshOpen(t.sql, t.app);
+    expect((await stepOf(b.id, '1.1.1.1')).values.lot).toBe('LAC-2');
+    const after = await lacReq();
+    expect(after.target_quantity).toBe(before.target_quantity);
+    expect(await rows()).toBe(n + 1);
+    const [ev] = await t.owner<{ at: Date }[]>`select max(at) as at from step_events where batch_id = ${b.id} and payload ? 'mmsPick'`;
+    expect(new Date(after.data_as_of).getTime()).toBeGreaterThanOrEqual(new Date(ev!.at).getTime());
+    // Published once: the next run changes nothing.
+    await refreshOpen(t.sql, t.app);
+    expect(await rows()).toBe(n + 1);
   });
 
   it('a pick that cannot be used is not recorded (why: the line\'s target_reason); a lot the batch record has already is kept; no pick view TrueBatch may read: as before', async () => {

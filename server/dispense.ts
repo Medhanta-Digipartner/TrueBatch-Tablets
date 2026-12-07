@@ -38,13 +38,21 @@ export async function refreshRequirements(tx: Tx | Sql, l: LoadedBatch, app?: Fa
   if (picks.added) l = (await loadBatch(tx, l.batch.id))!;
   const want = requirements(l.doc, l.events, l.now).map((q) => (q.target === null && picks.reasons.has(q.lineKey) ? { ...q, reason: picks.reasons.get(q.lineKey)! } : q));
   if (!want.length) return 0;
-  const have = new Map((await tx<Row[]>`
-    select distinct on (line_key) line_key, step_key, step_name, material_code, material_master_id, role, target::text, unit, tolerance_pct::text, target_lot_number, target_reason, nominal::text
+  const have = new Map((await tx<(Row & { at: Date })[]>`
+    select distinct on (line_key) line_key, step_key, step_name, material_code, material_master_id, role, target::text, unit, tolerance_pct::text, target_lot_number, target_reason, nominal::text, at
     from batch_requirement where batch_id = ${l.batch.id} order by line_key, id desc`).map((r) => [r.line_key, r]));
+  // Live plant fix (7 Dec 2026, TB260028): MMS shows no target for a line while its standing pick is newer than the
+  // line's requirement (it waits for TrueBatch to take the pick and publish). A target that does not depend on the lot
+  // (a lubricant from the granule weight) stays the same with the new lot, so nothing new was published and MMS waited
+  // for ever. A line whose pick was taken after its last requirement row is published again, unchanged or not.
+  const picked = new Map((await tx<{ key: string; at: Date }[]>`
+    select stage || '.' || sub || '.' || step || '.1' as key, max(at) as at from step_events
+    where batch_id = ${l.batch.id} and kind = 'value' and payload ? 'mmsPick' group by stage, sub, step`).map((r) => [r.key, r.at]));
   let added = 0;
   for (const q of want) {
     const h = have.get(q.lineKey);
-    if (h && same(h, q)) continue;
+    const p = picked.get(q.stepKey);
+    if (h && same(h, q) && !(p && new Date(h.at).getTime() < new Date(p).getTime())) continue;
     await tx`insert into batch_requirement (batch_id, line_key, step_key, step_name, material_code, material_master_id, role, target, unit, tolerance_pct, target_lot_number, target_reason, nominal)
       values (${l.batch.id}, ${q.lineKey}, ${q.stepKey}, ${q.stepName}, ${q.materialCode}, ${q.materialMasterId}, ${q.role}, ${q.target}, ${q.unit}, ${q.tolerance}, ${q.targetLot}, ${q.reason}, ${q.nominal})`;
     added++;
