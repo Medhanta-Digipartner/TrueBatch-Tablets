@@ -121,6 +121,11 @@ describe('signing a step that names a training', () => {
     expect(trainingText(done.payload.training as never)).toBe('trained: SOP-STR-004 Operating the stirrer, valid until 9 Jan 2027 (TIDE)');
     const [audit] = await t.owner<{ new_value: { training?: object } }[]>`select new_value from audit_log where action = 'step.done' and object_id = ${id}`;
     expect(audit!.new_value.training).toMatchObject({ code: 'SOP-STR-004' });
+    // Release 1.28.42 (auditor request 21): step_signature_v1 gives the signer and the training the signature recorded.
+    const [row] = await t.owner.unsafe(`select action, meaning, signed_by, signed_by_login, training_code, training_source, trained_on::text, training_valid_until::text
+      from ${t.schema}_report.step_signature_v1 where batch_number = (select batch_no from batches where id = $1) and action = 'done'`, [id]);
+    expect(row).toEqual({ action: 'done', meaning: 'performed', signed_by: 'ASHA', signed_by_login: 'asha', training_code: 'SOP-STR-004', training_source: 'recruitment',
+      trained_on: '2026-01-10', training_valid_until: '2027-01-09' });
   });
 
   it('TB-23 expired or missing: the signature is refused in plain words, and another trained person signs', async () => {
@@ -155,6 +160,9 @@ describe('signing a step that names a training', () => {
     const events = await eventsOf(id);
     expect(events.find((e) => e.kind === 'done')!.payload.training).toEqual({ ...SKILL, from: 'hand', state: 'down' });
     expect(trainingTyped(events).map((x) => [x.kind, x.code, x.state])).toEqual([['done', 'SOP-STR-004', 'down'], ['checked', 'SOP-STR-004', 'down']]);
+    expect(await t.owner.unsafe(`select action, signed_by, training_source from ${t.schema}_report.step_signature_v1
+      where batch_number = (select batch_no from batches where id = $1) order by signature_id`, [id])).toEqual([{ action: 'done', signed_by: 'ASHA', training_source: 'hand' },
+      { action: 'checked', signed_by: 'KIRAN', training_source: 'hand' }]);
     const r = (await as('qaperson', 'GET', `/api/batches/${id}/review`)).json() as { trainingTyped: { kind: string; personName: string; code: string }[] };
     expect(r.trainingTyped.map((x) => [x.kind, x.personName, x.code])).toEqual([['done', 'ASHA', 'SOP-STR-004'], ['checked', 'KIRAN', 'SOP-STR-004']]);
     const pdf = pdfJson(batchRecordDoc(await recordInput(t.sql, (await loadBatch(t.sql, id))!), 'QA'));

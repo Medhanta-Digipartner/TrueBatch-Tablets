@@ -106,6 +106,12 @@ QA release of the packed batch. Built the Logbook way, as TrueBatch Tablets is.
 - **Published for the auditor (round 3)**: `pack_v1`, one row per packing master version in force or once in force: the
   pack product and its bulk product (master-data codes, as QLIMS names them), pack type, units per pack, packs per
   carton, destination and the packing batches QA released of it, for stability coverage per pack type.
+- **Published for the auditor (release 1.28.42, `packing/migrations/0119`)**: `printed_material_v1`, one row per printed
+  material of each packing batch from issue (lots, quantity, by, second-person receipt check, label as the master) and the
+  specimens kept at line set-up to the reconciliation (used, destroyed, returned, unaccounted) and the destruction of the
+  coded leftovers (what, how, by, witness); `line_check_v1`, one row per signed round of a line check (set-up, forming,
+  coding, camera challenge, on-line inspection, leak test, cartons) with its values and whether all its checks passed;
+  `step_signature_v1` and `master_version_v1` as TrueBatch Tablets'.
 
 ## Left for later
 - An issue screen (as for TrueBatch Tablets, batches are issued through the API for now) and a read-only line display.

@@ -261,6 +261,10 @@ answering) or **ok**.
   recorded on a step, not at that step's start, so a room refused until its changeover cleaning was done does not
   overlap that cleaning in the Logbook. `material_use_v1` gives the quantity in the
   material's unit in master data, read when the step is signed done (g and mg exactly in kg for a kg material).
+- **Signatures and master versions for the auditor** (release 1.28.42, `db/migrations/0049`): `step_signature_v1`, one
+  row per e-signature on a batch step (signer's core employee id, login and printed name, time, and the training the
+  signature recorded: from Recruitment or ticked by hand); `master_version_v1`, one row per master version with who
+  prepared, checked and approved it, the change control, effective from / to and the batches issued from it.
 - **Readings for CPV** (round 46, `db/migrations/0023`): `reading_v1`, one row per recorded number of a step signed
   done, as the record holds it now (a correction replaces it, `corrected` says so): `reading_id` ('<batch number>/<stage.
   sub-batch.step.round>/<field>/<reading_no>'), `batch_number`, `product_code`, `stage` (name), `step` (keys, as

@@ -167,6 +167,16 @@ describe('master review and approval', () => {
     const effective = await t.owner`select id from master_versions where master_id = ${v1.masterId} and state = 'effective'`;
     expect(effective).toHaveLength(1);
     expect((await as('quality', 'POST', `/api/master-versions/${v2}/make-effective`, {})).json().error).toBe('wrong_state');
+    // Release 1.28.42 (auditor request 20): master_version_v1 gives each version's review and its time in force.
+    const mv = await t.owner.unsafe(`select master_version, master_state, record_type, prepared_by, checked_by, approved_by, change_control, previous_version,
+        effective_from is not null as made_effective, effective_to is not null as retired
+      from ${t.schema}_report.master_version_v1 where master_id = $1 order by master_version`, [v1.masterId]);
+    expect(mv[1]).toEqual({ master_version: 2, master_state: 'effective', record_type: 'MANUFACTURING', prepared_by: 'AUTHOR', checked_by: 'CHECKER', approved_by: 'QUALITY',
+      change_control: 'CC-2026-020', previous_version: 1, made_effective: true, retired: false });
+    expect(mv[0]).toMatchObject({ master_version: 1, master_state: 'retired', made_effective: true, retired: true, previous_version: null });
+    const [eff] = await t.owner.unsafe(`select (select at from master_events where version_id = $1 and kind = 'retired') = effective_to as same
+      from ${t.schema}_report.master_version_v1 where master_id = $2 and master_version = 1`, [v1.id, v1.masterId]);
+    expect(eff!.same).toBe(true);
   });
 
   it('a returned version goes back to draft with its reason; comments are kept and insert-only', async () => {

@@ -105,7 +105,7 @@ describe('TrueBatch Tablets Packing: its own product on the platform', () => {
     for (const p of m.permissions) expect(p.code).toMatch(/^truebatch_packing(\.[a-z0-9_]+)+$/);
     // deviation_note_v1: the bulk batch's deviation notes, for QA's release review (whole-suite run, S24).
     expect(m.reads.truebatch).toEqual(['batch_fact_v1', 'deviation_note_v1']);
-    expect(m.publishes).toEqual(['packing_batch_v1', 'equipment_use_v1', 'material_use_v1', 'deviation_note_v1', 'lab_request_v1', 'master_lab_field_v1', 'pack_v1']);
+    expect(m.publishes).toEqual(['packing_batch_v1', 'equipment_use_v1', 'material_use_v1', 'deviation_note_v1', 'lab_request_v1', 'master_lab_field_v1', 'pack_v1', 'step_signature_v1', 'master_version_v1', 'printed_material_v1', 'line_check_v1']);
   });
 
   it('PL-01 packing\'s report schema holds exactly the views it publishes: no batch_fact_v1 (that is TrueBatch Tablets\')', async () => {
@@ -439,6 +439,34 @@ describe('a packing batch from a released bulk batch', () => {
     expect(used).toEqual([['CARTON-1', 'PM-103', 'pm-ctn', '990', 'nos', 'issue/issue-carton'], ['FOIL-1', 'PM-101', 'pm-foil', '1196', 'm', 'issue/issue-foil'],
       ['LEAFLET-1', 'PM-104', 'pm-lft', '980', 'nos', 'issue/issue-leaflet'], ['PVC-1', 'PM-102', 'pm-pvc', '1220', 'm', 'issue/issue-pvc']]
       .map(([lot_number, material_code, material_master_id, quantity, unit, step]) => ({ lot_number, material_code, material_master_id, quantity, unit, step, status: 'dispensed' })));
+    // Release 1.28.42 (auditor views round 2, request 9): each printed material from issue to reconciliation and the
+    // destruction of the coded leftovers, with who did and who checked each part.
+    expect(await t.owner.unsafe(`select material_code, coded, lots, issued_quantity::text, unit, issued_by, issue_checked_by, label_matches_master, specimens_attached,
+        used_quantity::text, destroyed_quantity::text, returned_quantity::text, unaccounted_quantity::text, reconciled_within_limit, reconciled_by, reconciliation_checked_by,
+        destruction_method, destroyed_by, destruction_witnessed_by
+      from ${t.schema}_report.printed_material_v1 where batch_number = $1 order by material_code`, [batchNo])).toEqual([
+      ['PM-101', true, 'FOIL-1', '1250', 'm', '1176', '20', '54'], ['PM-103', true, 'CARTON-1', '1000', 'units', '984', '6', '10'], ['PM-104', false, 'LEAFLET-1', '1000', 'units', '980', '0', '20'],
+    ].map(([material_code, coded, lots, issued_quantity, unit, used_quantity, destroyed_quantity, returned_quantity]) => ({ material_code, coded, lots, issued_quantity, unit,
+      issued_by: 'OP1', issue_checked_by: 'CHK1', label_matches_master: 'yes', specimens_attached: 'yes', used_quantity, destroyed_quantity, returned_quantity,
+      unaccounted_quantity: '0', reconciled_within_limit: true, reconciled_by: 'OP1', reconciliation_checked_by: 'CHK1', destruction_method: 'shredded', destroyed_by: 'OP1', destruction_witnessed_by: 'CHK1' })));
+    // Request 25: the line checks, one row per signed round, with the values recorded and whether all its checks passed.
+    const checks = await t.owner.unsafe(`select check_type, round, checked_by, second_person, within_limits, out_of_limit_checks, recorded_values
+      from ${t.schema}_report.line_check_v1 where batch_number = $1 order by step, round`, [batchNo]);
+    expect(checks.map((c) => [c.check_type, c.checked_by, c.second_person, c.within_limits, c.out_of_limit_checks])).toEqual([['carton-check', 'OP1', null, true, null],
+      ['coding-check', 'OP1', null, true, null], ['forming-check', 'OP1', null, true, null], ['online-inspection', 'OP1', null, true, null], ['leak-test', 'OP1', null, true, null],
+      ['line-setup', 'OP1', 'CHK1', true, null]]);
+    expect(checks.find((c) => c.check_type === 'leak-test')!.recorded_values).toMatchObject({ tested: { unit: 'packs', value: '20' }, leaking: { unit: 'packs', value: '0' } });
+    expect(checks.find((c) => c.check_type === 'coding-check')!.recorded_values).toMatchObject({ printedBatch: 'TB260001', legible: 'yes' });
+    // Request 21: every step signature with its signer; each checked step by a second person.
+    const sigs = await t.owner.unsafe(`select step, action, meaning, signed_by, signed_by_login, signed_by_employee_id is not null as has_employee from ${t.schema}_report.step_signature_v1
+      where batch_number = $1 order by signature_id`, [batchNo]);
+    expect(sigs.length).toBeGreaterThan(20);
+    expect(sigs.filter((x) => x.step === 'end/destruction')).toEqual([{ step: 'end/destruction', action: 'done', meaning: 'performed', signed_by: 'OP1', signed_by_login: 'op1', has_employee: true },
+      { step: 'end/destruction', action: 'checked', meaning: 'verified', signed_by: 'CHK1', signed_by_login: 'chk1', has_employee: true }]);
+    // Request 20: the packing master version, a PACKAGING record, with the batches issued from it.
+    const [pmv] = await t.owner.unsafe(`select m.record_type, m.master_state, m.batches_issued > 0 as issued from ${t.schema}_report.master_version_v1 m
+      join ${t.schema}_report.pack_v1 p on p.master_version_id = m.master_version_id where p.product_code = $1`, [packed!.product_code]);
+    expect(pmv).toEqual({ record_type: 'PACKAGING', master_state: 'effective', issued: true });
     // The app works out the same quantities when it compares a lot with MMS's stock (shared/engine/stock.ts).
     const done = (await loadBatch(t.sql, id))!;
     const steps = openSteps(done.doc, done.events, done.now).steps;
