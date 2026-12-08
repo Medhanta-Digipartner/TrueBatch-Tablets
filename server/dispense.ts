@@ -46,8 +46,8 @@ export async function refreshRequirements(tx: Tx | Sql, l: LoadedBatch, app?: Fa
   // (a lubricant from the granule weight) stays the same with the new lot, so nothing new was published and MMS waited
   // for ever. A line whose pick was taken after its last requirement row is published again, unchanged or not.
   const picked = new Map((await tx<{ key: string; at: Date }[]>`
-    select stage || '.' || sub || '.' || step || '.1' as key, max(at) as at from step_events
-    where batch_id = ${l.batch.id} and kind = 'value' and payload ? 'mmsPick' group by stage, sub, step`).map((r) => [r.key, r.at]));
+    select stage || '.' || sub || '.' || step || '.' || round as key, max(at) as at from step_events
+    where batch_id = ${l.batch.id} and kind = 'value' and payload ? 'mmsPick' group by stage, sub, step, round`).map((r) => [r.key, r.at]));
   let added = 0;
   for (const q of want) {
     const h = have.get(q.lineKey);
