@@ -265,6 +265,12 @@ answering) or **ok**.
   row per e-signature on a batch step (signer's core employee id, login and printed name, time, and the training the
   signature recorded: from Recruitment or ticked by hand); `master_version_v1`, one row per master version with who
   prepared, checked and approved it, the change control, effective from / to and the batches issued from it.
+- **Release certification for the auditor** (release 1.28.44, `db/migrations/0050`): `batch_certification_v1`, one row
+  per batch once production has approved its record or it is decided: production's approval (review), QC's approval with
+  its report number (LIMS or typed), QA's decision (released, rejected, terminated, abandoned) with each signer's core
+  employee id, login, printed name and time, the permission the app checks for the decision, its reason, and the deviation
+  notes closed and exceptions decided here on the way. Release itself refuses an open deviation, an undecided exception
+  or a yield out of limits, so these are never open on a released row.
 - **Readings for CPV** (round 46, `db/migrations/0023`): `reading_v1`, one row per recorded number of a step signed
   done, as the record holds it now (a correction replaces it, `corrected` says so): `reading_id` ('<batch number>/<stage.
   sub-batch.step.round>/<field>/<reading_no>'), `batch_number`, `product_code`, `stage` (name), `step` (keys, as

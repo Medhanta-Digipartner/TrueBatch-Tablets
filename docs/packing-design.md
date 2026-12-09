@@ -113,6 +113,11 @@ QA release of the packed batch. Built the Logbook way, as TrueBatch Tablets is.
   coding, camera challenge, on-line inspection, leak test, cartons) with its values and whether all its checks passed;
   `step_signature_v1` and `master_version_v1` as TrueBatch Tablets'.
 
+- **Published for the auditor (release 1.28.44, `packing/migrations/0120`)**: `batch_certification_v1` as TrueBatch
+  Tablets', for the packing record: production's approval of the packing record, QC's approval of the packed product,
+  QA's release with the bulk batch whose deviations it checked (links, or QA's typed confirmation). The camera challenge
+  step asks, optionally, which device was challenged (camera, code reader, label counter) and when (start, every N packs,
+  end, after a stop); `line_check_v1` gives both as its last columns `challenge_device` and `challenge_when`.
 ## Left for later
 - An issue screen (as for TrueBatch Tablets, batches are issued through the API for now) and a read-only line display.
 - Reading the serialisation system's file (the count is typed with the file reference).
