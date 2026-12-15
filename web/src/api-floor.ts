@@ -40,7 +40,7 @@ export interface Deviation { note: number; step: string; reference: string; text
 export interface ExceptionRow { note: number; step: string; text: string; decision: 'open' | 'closed' | 'sent'; where?: string; decided?: { personName?: string; at: string; payload: { reason?: string } } }
 export interface BatchDetail {
   now: string;
-  batch: { id: number; batchNo: string; issuedAt: string; status: string; open: string[]; late: string[]; deviations: Deviation[]; exceptions: ExceptionRow[]; yieldOut: string[]; contentHash: string; actions: string[]; deviationsLink: string;
+  batch: { id: number; batchNo: string; issuedAt: string; erpOrder?: string | null; status: string; open: string[]; late: string[]; deviations: Deviation[]; exceptions: ExceptionRow[]; yieldOut: string[]; contentHash: string; actions: string[]; deviationsLink: string;
     terminated: { personName: string; at: string; payload: { reason?: string; returns?: Returned[] } } | null;
     // What the batch has used of each lot (signed steps), as published to MMS: terminating asks what went back to stores.
     issued: Returned[] };
@@ -55,6 +55,17 @@ export interface WorkItem {
   id: number; batchNo: string; productCode: string; productName: string; status: string; issuedAt: string; stagesClosed: number; stageCount: number;
   current: { step: string; stage: string; title: string; state: State } | null; badges: WorkBadge[];
 }
+/** Start a batch from the ERP order: an open ERP order of a product with an effective master here (GET /api/erp/orders). */
+export interface ErpOrderPick {
+  orderNumber: string; kind: 'process' | 'production'; materialCode: string; quantity: string | null; unit: string | null; batchNo: string;
+  plannedStart: string | null; masterVersionId: number; versionNo: number; productCode: string; productName: string; batchSize: string;
+}
+/** The open ERP orders, only while the ERP link answers; none when it is off or down, or the person may not issue. */
+export const erpOrders = () => api<{ link: string; orders: ErpOrderPick[] }>('GET', '/api/erp/orders', undefined, true)
+  .then((r) => (r.link === 'ok' ? r.orders : []), () => [] as ErpOrderPick[]);
+/** An ERP quantity in words: "200,000 EA". */
+export const erpQuantity = (o: Pick<ErpOrderPick, 'quantity' | 'unit'>) => (o.quantity ? `${Number(o.quantity).toLocaleString('en-IN')} ${o.unit ?? ''}`.trim() : '');
+
 export interface PickItem { itemId: string; code: string; name: string; active: boolean; type?: string | null; area?: string | null; room?: string | null;
   // While the Logbook answers: why it is not fit for use now ("Dirty"), marked in the picker; the server refuses it.
   notFit?: string }

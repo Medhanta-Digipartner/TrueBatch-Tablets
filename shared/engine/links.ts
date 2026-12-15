@@ -8,10 +8,11 @@ import type { BlockField } from '../blocks/format.js';
 // truebatch: TrueBatch Tablets' published bulk batches, read by TrueBatch Tablets Packing. recruitment: the people's
 // training (training.ts), read when a person signs a step that names one. lims: QC's CoAs and results (lims.ts).
 // operations (fix 1121 B5): Operations' live scoring of a running batch, shown for information only, never a GMP check.
-export const PROVIDERS = ['deviations', 'qms', 'logbook', 'mms', 'truebatch', 'recruitment', 'lims', 'operations'] as const;
+// erp: the ERP Connector's erp_order_v1, the open process and production orders a batch is started from (pull, don't type).
+export const PROVIDERS = ['deviations', 'qms', 'logbook', 'mms', 'truebatch', 'recruitment', 'lims', 'operations', 'erp'] as const;
 export type Provider = (typeof PROVIDERS)[number];
 export type LinkState = 'absent' | 'down' | 'ok';
-export const PROVIDER_NAME: Record<Provider, string> = { deviations: 'DIVE', qms: 'ASSURE', logbook: 'LEAD', mms: 'MMS', truebatch: 'TrueBatch Tablets', recruitment: 'TIDE', lims: 'QLIMS', operations: 'RISE' };
+export const PROVIDER_NAME: Record<Provider, string> = { deviations: 'DIVE', qms: 'ASSURE', logbook: 'LEAD', mms: 'MMS', truebatch: 'TrueBatch Tablets', recruitment: 'TIDE', lims: 'QLIMS', operations: 'RISE', erp: 'ERP' };
 
 /**
  * Pulled through a link (with what was read, PL-07), or typed by hand while the link was absent or down. Round 43: or

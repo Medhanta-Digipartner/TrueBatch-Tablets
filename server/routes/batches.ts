@@ -4,6 +4,7 @@ import type { Sql, Tx } from '../db.js';
 import { audit } from '../audit.js';
 import { parseId, requirePermission, type SessionUser } from '../auth.js';
 import { usableItem } from '../master.js';
+import { ERP_OPEN, type ErpOrder } from '../links.js';
 import { dispensingRooms, isBalance, machineRefusal, roomRefusal } from '../../shared/engine/picks.js';
 import { weighTarget } from '../../shared/engine/values.js';
 import { atReadability, counts, pickRefusal, pickWords, WEIGHED, type Taken } from '../../shared/engine/dispense.js';
@@ -38,7 +39,8 @@ function send(reply: FastifyReply, e: unknown) {
 }
 
 export interface LoadedBatch {
-  batch: { id: number; batchNo: string; masterVersionId: number; issuedBy: number; issuedAt: Date };
+  // erpOrder: the ERP order the batch was started from (0051); null when issued without one.
+  batch: { id: number; batchNo: string; masterVersionId: number; issuedBy: number; issuedAt: Date; erpOrder?: string | null };
   doc: MasterDoc;
   events: (StepEvent & { personName: string | null })[];
   batchEvents: (BatchEvent & { personName: string })[];
@@ -49,7 +51,7 @@ export interface LoadedBatch {
 export async function loadBatch(q: Sql | Tx, id: number): Promise<LoadedBatch | null> {
   const [b] = await q<(LoadedBatch['batch'] & { doc: MasterDoc; now: Date })[]>`
     select b.id::int, b.batch_no as "batchNo", b.master_version_id::int as "masterVersionId", b.issued_by::int as "issuedBy",
-      b.issued_at as "issuedAt", v.doc, now() as now
+      b.issued_at as "issuedAt", b.erp_order as "erpOrder", v.doc, now() as now
     from batches b join master_versions v on v.id = b.master_version_id where b.id = ${id}`;
   if (!b) return null;
   const events = await q<LoadedBatch['events']>`
@@ -519,6 +521,32 @@ async function issueValues(app: FastifyInstance, tx: Tx, doc: MasterDoc, raw: Re
   return { ...typed, results };
 }
 
+/** The kind of ERP order a batch is started from: a process order for bulk, a production order for packing. */
+const erpKind = (pack: boolean) => (pack ? 'production' as const : 'process' as const);
+
+/**
+ * The ERP order a batch is issued from, read again now through the ERP link: the plant ERP's open order of the right
+ * kind, for this master's product (master data's erp_code is the order's material), with a batch number not started.
+ */
+async function erpOrderFor(app: FastifyInstance, tx: Tx, doc: MasterDoc, orderNumber: string): Promise<ErpOrder> {
+  const r = await app.links.erp.order(orderNumber);
+  if (r.state !== 'ok') throw new StepError(409, 'erp_off', [`The ERP link is ${r.state === 'down' ? 'not answering' : 'off'}: issue the batch without the ERP order.`]);
+  const o = r.value;
+  if (!o) throw new StepError(409, 'erp_order_unknown', [`ERP order ${orderNumber} is not in the ERP.`]);
+  if (!ERP_OPEN.includes(o.status)) throw new StepError(409, 'erp_order_not_open', [`ERP order ${o.orderNumber} is ${o.status}, not released.`]);
+  const kind = erpKind(Boolean(doc.pack));
+  if (o.kind !== kind) throw new StepError(409, 'erp_order_kind', [`ERP order ${o.orderNumber} is a ${o.kind} order; this master starts from a ${kind} order.`]);
+  const product = (await app.master.products()).find((p) => p.itemId === doc.header.productItemId);
+  if (!product?.erpCode || product.erpCode !== o.materialCode) {
+    throw new StepError(409, 'erp_order_product', [`ERP order ${o.orderNumber} is for material ${o.materialCode}, not ${doc.header.productCode}${product?.erpCode ? ` (ERP material ${product.erpCode})` : ' (no ERP material in master data)'}.`]);
+  }
+  // The order and batch numbers as batches keeps them (0051's check, and a plain batch number).
+  const plain = /^[A-Za-z0-9][A-Za-z0-9/_.-]{0,39}$/;
+  if (!plain.test(o.batchNo) || !plain.test(o.orderNumber)) throw new StepError(409, 'erp_batch_invalid', [`ERP order ${o.orderNumber} has no usable batch number.`]);
+  if ((await tx`select 1 from batches where batch_no = ${o.batchNo}`).length) throw new StepError(409, 'erp_batch_started', [`Batch ${o.batchNo} of ERP order ${o.orderNumber} is already started.`]);
+  return o;
+}
+
 /** "My work": what in this batch waits for the person, and where the batch stands. Null when nothing does. */
 function myWork(l: LoadedBatch, user: SessionUser) {
   const { stages, steps } = openSteps(l.doc, l.events, l.now);
@@ -713,7 +741,9 @@ export function batchRoutes(app: FastifyInstance, sql: Sql) {
 
   // TB-03: issue a batch from an effective master version, with the next number of the year (never reused).
   app.post('/api/batches', { preHandler: requirePermission('truebatch.batch.issue') }, async (req, reply) => {
-    const b = z.object({ masterVersionId: z.number().int().positive(), proof: z.string().min(1).max(2000), values: z.record(z.string(), z.unknown()).optional() }).safeParse(req.body);
+    const b = z.object({ masterVersionId: z.number().int().positive(), proof: z.string().min(1).max(2000), values: z.record(z.string(), z.unknown()).optional(),
+      // The ERP order picked (pull, don't type): the batch takes its batch number; the order is read again here.
+      erpOrder: z.string().trim().min(1).max(40).optional() }).safeParse(req.body);
     if (!b.success) return reply.code(400).send({ error: 'invalid' });
     const user = req.user!;
     try {
@@ -732,16 +762,24 @@ export function batchRoutes(app: FastifyInstance, sql: Sql) {
         // data's value changed is not packed with the old one.
         const drift = v.doc.pack ? shelfLifeDrift(v.doc.pack, (await app.master.products()).find((p) => p.itemId === v.doc.header.productItemId)) : null;
         if (drift) throw new StepError(409, 'shelf_life_changed', [`${drift} Make a new version of the master (it takes master data's shelf life), then issue the batch.`]);
+        const erp = b.data.erpOrder ? await erpOrderFor(app, tx, v.doc, b.data.erpOrder) : null;
         const atIssue = findBlock(v.doc.stages[0]?.steps[0]?.block ?? { id: '', version: 0 })?.atIssue;
         const facts = atIssue ? await issueValues(app, tx, v.doc, b.data.values, (await tx<{ now: Date }[]>`select now() as now`)[0]!.now) : null;
-        const [c] = await tx<{ n: number; yy: string }[]>`
-          insert into batch_counters (year, last_no) values (extract(year from now() at time zone ${PLANT_TZ})::int, 1)
-          on conflict (year) do update set last_no = batch_counters.last_no + 1
-          returning last_no as n, right(year::text, 2) as yy`;
-        const batchNo = `${app.batchPrefix}${c!.yy}${String(c!.n).padStart(4, '0')}`;
+        // From an ERP order: the order's batch number. Otherwise the next number of the counter, past any number an ERP
+        // order already took.
+        let batchNo = erp?.batchNo ?? '';
+        while (!batchNo) {
+          const [c] = await tx<{ n: number; yy: string }[]>`
+            insert into batch_counters (year, last_no) values (extract(year from now() at time zone ${PLANT_TZ})::int, 1)
+            on conflict (year) do update set last_no = batch_counters.last_no + 1
+            returning last_no as n, right(year::text, 2) as yy`;
+          const no = `${app.batchPrefix}${c!.yy}${String(c!.n).padStart(4, '0')}`;
+          if (!(await tx`select 1 from batches where batch_no = ${no}`).length) batchNo = no;
+        }
         const [row] = await tx<{ id: number }[]>`
-          insert into batches (batch_no, master_version_id, issued_by) values (${batchNo}, ${v.id}, ${user.id}) returning id::int`;
-        const content = { batchNo, masterVersionId: v.id, masterId: v.masterId, versionNo: v.versionNo, product: v.doc.header.productCode, ...(facts ? { facts: facts.values } : {}) };
+          insert into batches (batch_no, master_version_id, issued_by, erp_order) values (${batchNo}, ${v.id}, ${user.id}, ${erp?.orderNumber ?? null}) returning id::int`;
+        const content = { batchNo, masterVersionId: v.id, masterId: v.masterId, versionNo: v.versionNo, product: v.doc.header.productCode,
+          ...(erp ? { erpOrder: erp.orderNumber } : {}), ...(facts ? { facts: facts.values } : {}) };
         await sign(tx, { signer, objectType: 'batch', objectId: row!.id, meaning: 'issued', content, shownHash: contentHash('batch', row!.id, content) });
         await audit(tx, { actorId: user.id, action: 'batch.issued', objectType: 'batch', objectId: row!.id, new: content });
         if (facts) {
@@ -758,8 +796,34 @@ export function batchRoutes(app: FastifyInstance, sql: Sql) {
         return { id: row!.id, batchNo };
       });
     } catch (e) {
+      // Two people issuing from the same ERP order at once: the second finds its batch number taken.
+      if ((e as { code?: string }).code === '23505' && b.data.erpOrder) return reply.code(409).send({ error: 'erp_batch_started', problems: ['A batch with the batch number of this ERP order has just been started.'] });
       return send(reply, e);
     }
+  });
+
+  // Start a batch from the ERP order (pull, don't type): the open ERP orders of the products with an effective master
+  // here whose batch is not started yet, each with its master version, for the issue's pick list. Link off: none.
+  app.get('/api/erp/orders', { preHandler: requirePermission('truebatch.batch.issue') }, async () => {
+    const masters = await sql<{ id: number; versionNo: number; header: MasterDoc['header']; pack: boolean }[]>`
+      select id::int, version_no as "versionNo", doc->'header' as header, jsonb_typeof(doc->'pack') = 'object' as pack
+      from master_versions where state = 'effective' order by id`;
+    const orders: (ErpOrder & { masterVersionId: number; versionNo: number; productCode: string; productName: string; batchSize: string })[] = [];
+    // Bulk masters start from process orders, packing masters from production orders.
+    for (const kind of [...new Set(masters.map((m) => erpKind(m.pack)))]) {
+      const r = await app.links.erp.open(kind);
+      if (r.state !== 'ok') return { link: r.state, orders: [] };
+      if (!r.value.length) continue;
+      const products = await app.master.products();
+      const started = new Set((await sql<{ no: string }[]>`select batch_no as no from batches where batch_no = any(${r.value.map((o) => o.batchNo)})`).map((x) => x.no));
+      for (const o of r.value) {
+        if (started.has(o.batchNo)) continue;
+        const ids = new Set(products.filter((p) => p.active && p.erpCode === o.materialCode).map((p) => p.itemId));
+        const m = masters.find((x) => erpKind(x.pack) === kind && ids.has(x.header.productItemId));
+        if (m) orders.push({ ...o, masterVersionId: m.id, versionNo: m.versionNo, productCode: m.header.productCode, productName: m.header.productName, batchSize: m.header.batchSize });
+      }
+    }
+    return { link: masters.length ? 'ok' : (await app.links.erp.open('process')).state, orders };
   });
 
   // My work: the batches still in production (or waiting for production approval) with what waits for this person.

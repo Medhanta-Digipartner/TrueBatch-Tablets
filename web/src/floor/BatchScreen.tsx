@@ -69,6 +69,7 @@ export function BatchHeader({ d }: { d: BatchDetail }) {
             : <span>Batch size <b>{Number(h.batchSize).toLocaleString('en-IN')} tablets</b></span>}
           <span>Master version <b>{d.master.versionNo}</b></span>
           <span>Issued <b>{plainClock(d.batch.issuedAt)}</b></span>
+          {d.batch.erpOrder && <span>ERP order <b>{d.batch.erpOrder}</b></span>}
         </div>
       </div>
       <span className="bh-side">

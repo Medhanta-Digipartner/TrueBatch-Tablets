@@ -24,6 +24,8 @@ const schema = z.object({
   LIMS_DATABASE_URL: optionalUrl,
   // Operations' running_batch_v1: its live scoring of a running batch, shown for information only (fix 1121 B5).
   OPS_DATABASE_URL: optionalUrl,
+  // The ERP Connector's erp_order_v1: the open ERP order a batch is started from (product, batch number, quantity).
+  ERP_DATABASE_URL: optionalUrl,
   // Packing only: TrueBatch Tablets' published views (its bulk batches), TRUEBATCH_DATABASE_URL on the platform.
   TRUEBATCH_LINK_URL: optionalUrl,
   // Sign-on through Medhanta core, written by the platform's apply.
@@ -64,4 +66,5 @@ export const siblingUrls = (env: NodeJS.ProcessEnv, product: Product, names: rea
 export const linkUrls = (c: Config): Record<Provider, string | undefined> => ({
   deviations: c.DEVIATIONS_DATABASE_URL, qms: c.QMS_DATABASE_URL, logbook: c.LOGBOOK_DATABASE_URL, mms: c.MMS_DATABASE_URL,
   truebatch: c.TRUEBATCH_LINK_URL, recruitment: c.RECRUITMENT_DATABASE_URL, lims: c.LIMS_DATABASE_URL, operations: c.OPS_DATABASE_URL,
+  erp: c.ERP_DATABASE_URL,
 });

@@ -9,9 +9,11 @@ interface Base { itemId: string; code: string; name: string; version: number; ac
 // not say (not set yet, or an older platform whose view has no kind column).
 // shelfLifeMonths and expiryRule (platform 1.26.13): the approved shelf life of the product, owned by master data; null
 // when master data has none (not entered, or an older platform whose view has no such column).
+// erpCode: the product's material number in the ERP (core's erp_code, its last column), how an ERP order names it; null
+// when master data has none (not entered, or an older platform whose view has no such column).
 export interface MasterProduct extends Base {
   strength: string | null; dosageForm: string | null; kind?: 'bulk' | 'pack' | null;
-  shelfLifeMonths?: number | null; expiryRule?: 'month before' | 'same month' | null;
+  shelfLifeMonths?: number | null; expiryRule?: 'month before' | 'same month' | null; erpCode?: string | null;
 }
 export interface MasterMaterial extends Base { category: string | null; unit: string | null }
 export interface MasterEquipment extends Base { kind: 'equipment' | 'instrument'; type: string | null; room: string | null;
@@ -54,7 +56,8 @@ export function sqlMaster(md: Sql): Master {
         case when to_jsonb(p)->>'kind' in ('bulk', 'pack') then to_jsonb(p)->>'kind' end as kind,
         case when to_jsonb(p)->>'shelf_life_months' ~ '^[0-9]{1,3}$' then
           case when (to_jsonb(p)->>'shelf_life_months')::int between 1 and 120 then (to_jsonb(p)->>'shelf_life_months')::int end end as "shelfLifeMonths",
-        case when to_jsonb(p)->>'expiry_rule' in ('month before', 'same month') then to_jsonb(p)->>'expiry_rule' end as "expiryRule"
+        case when to_jsonb(p)->>'expiry_rule' in ('month before', 'same month') then to_jsonb(p)->>'expiry_rule' end as "expiryRule",
+        nullif(trim(to_jsonb(p)->>'erp_code'), '') as "erpCode"
       from report.product_v1 p order by code`]),
     materials: () => read(async () => [...await md<MasterMaterial[]>`
       select id as "itemId", code, name, version, active, category, unit from report.material_v1 order by code`]),

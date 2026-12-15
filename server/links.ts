@@ -343,6 +343,35 @@ export const operationsClient = (l: Link) => ({
   }),
 });
 
+// ---- ERP: the ERP Connector's report.erp_order_v1 (platform 1.28.71), its read of the ERP's orders. A batch is started
+// from an open order (pull, don't type): bulk batches from process orders, packing batches from production orders. Only
+// the plant's own ERP (system 'erp'); the other systems' rows are sample data. The order's batch_number is the plant's
+// batch number; material_code is the ERP material number of the product (master data's erp_code).
+export const ERP_SYSTEM = 'erp';
+// Open: released for production in the ERP, not confirmed, completed, closed or deleted yet.
+export const ERP_OPEN = ['released'];
+export interface ErpOrder {
+  orderNumber: string; kind: 'process' | 'production'; materialCode: string; quantity: string | null; unit: string | null;
+  batchNo: string; plannedStart: string | null; plannedEnd: string | null; status: string; dataAsOf: string | null;
+}
+type ErpRow = { order_number: string; order_kind: 'process' | 'production'; material_code: string; quantity: string | null; unit: string | null; batch_number: string;
+  planned_start: string | null; planned_end: string | null; status: string; data_as_of: string | null };
+const erpOf = (r: ErpRow): ErpOrder => ({ orderNumber: r.order_number, kind: r.order_kind, materialCode: r.material_code, quantity: r.quantity, unit: r.unit,
+  batchNo: r.batch_number, plannedStart: r.planned_start, plannedEnd: r.planned_end, status: r.status, dataAsOf: r.data_as_of });
+const ERP_COLS = `order_number, order_kind, material_code, quantity::text, unit, batch_number, planned_start::text, planned_end::text, status, data_as_of::text`;
+export const erpClient = (l: Link) => ({
+  // The open orders of a kind that name a material and a batch number, earliest planned start first.
+  open: (kind: 'process' | 'production') => l.read(async (q, v) => (await q<ErpRow[]>`
+    select ${q.unsafe(ERP_COLS)} from ${v('erp_order_v1')}
+    where system = ${ERP_SYSTEM} and order_kind = ${kind} and status = any(${ERP_OPEN}) and coalesce(material_code, '') <> '' and coalesce(batch_number, '') <> ''
+    order by planned_start nulls last, order_number limit 200`).map(erpOf)),
+  order: (orderNumber: string) => l.read(async (q, v) => {
+    const [r] = await q<ErpRow[]>`select ${q.unsafe(ERP_COLS)} from ${v('erp_order_v1')} where system = ${ERP_SYSTEM} and order_number = ${orderNumber}
+      order by version desc nulls last limit 1`;
+    return r ? erpOf(r) : null;
+  }),
+});
+
 // ---- Loop round 3 (1 Dec 2026): the other TrueBatch products' live use of an MMS lot (their report.material_use_v1),
 // counted with this product's own when a lot is issued, so an issue never takes what another product used minutes ago
 // and MMS has not read yet. Each is read through its own link <PRODUCT>_DATABASE_URL (the platform writes it while the
@@ -399,6 +428,7 @@ export interface Links {
   recruitment: ReturnType<typeof recruitmentClient>;
   lims: ReturnType<typeof limsClient>;
   operations: ReturnType<typeof operationsClient>;
+  erp: ReturnType<typeof erpClient>;
   siblings: ReturnType<typeof siblingsClient>;
 }
 /** The links, from their connections (null: absent). `schema` lets tests point a provider at its own schema. */
@@ -414,5 +444,6 @@ export function links(c: Partial<Record<Provider, Sql | null>> = {}, schema: Par
     recruitment: recruitmentClient(link('recruitment', c.recruitment ?? null, schema.recruitment)),
     lims: limsClient(link('lims', c.lims ?? null, schema.lims)),
     operations: operationsClient(link('operations', c.operations ?? null, schema.operations)),
+    erp: erpClient(link('erp', c.erp ?? null, schema.erp)),
   };
 }

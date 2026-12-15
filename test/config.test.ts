@@ -11,7 +11,7 @@ const base = { MASTER_DATA_DATABASE_URL: 'postgres://u@h/md', OIDC_ISSUER: 'http
   OIDC_REDIRECT_URI: 'https://tb.example.test/cb' };
 const PLATFORM: Record<string, string> = { deviations: 'DEVIATIONS_DATABASE_URL', qms: 'QMS_DATABASE_URL', logbook: 'LOGBOOK_DATABASE_URL',
   mms: 'MMS_DATABASE_URL', recruitment: 'RECRUITMENT_DATABASE_URL', lims: 'LIMS_DATABASE_URL', operations: 'OPS_DATABASE_URL',
-  truebatch: 'TRUEBATCH_DATABASE_URL' };
+  truebatch: 'TRUEBATCH_DATABASE_URL', erp: 'ERP_DATABASE_URL' };
 
 describe('link URLs under the platform env names', () => {
   it('reads every link the platform writes, by its platform name', () => {

@@ -231,6 +231,17 @@ answering) or **ok**.
   <IPR…> answers in-process test <code>, not <field>."); without it the round 44 rule holds (`ipc_field`, else the
   unit). `lab_request_v1` is replaced in place (`db/migrations/0021`, same name and columns): every test has `code`,
   null for a request opened before round 45 (LIMS matches those by name).
+- **ERP orders** (`erp_order_v1` of the ERP Connector, read through `ERP_DATABASE_URL`, `db/migrations/0051`): a batch
+  is started from an open ERP order (pull, don't type): bulk masters from process orders, packing masters from
+  production orders, only the plant's own ERP (`system = 'erp'`) and only released orders. The order names the product
+  by its ERP material number, master data's `erp_code` on `product_v1` (read through `to_jsonb`, so an older platform
+  without the column offers none). The masters list shows "From the ERP" (order, product, batch, quantity, planned
+  start) and the issue dialog a pick list, only while the link answers and an order of a product with an effective
+  master is not started yet. Picking it gives the master (so product and batch size) and the batch number: the batch
+  takes the order's batch number, `batches.erp_order` keeps the order (also in the signed issue content). The server
+  reads the order again at issue and refuses one that is gone, not released, of another kind or product, or whose
+  batch number is already used; the link off or down, the batch is issued without the order. The counter's own next
+  number skips a number an ERP order already took. The ERP Connector finds the batch's order by its batch number.
 - **Published** (`db/migrations/0006_report_views.sql`): `batch_fact_v1` and `equipment_use_v1` with Batchwright's
   names and columns, so the Logbook and Deviations read TrueBatch as they read Batchwright, and `deviation_note_v1`
   for Deviations to file notes later. `batch_fact_v1` has one more column at its end (`0007`): `manufactured_on`, the
