@@ -42,8 +42,7 @@ export function batchSummary(x: SummaryInput): SummaryRow[] {
   const starts = worked.flatMap((v) => v.events.filter((e) => e.kind === 'started').map((e) => e.at.getTime()));
   const ends = worked.flatMap((v) => v.events.filter((e) => ['done', 'checked', 'qa_released_hold'].includes(e.kind)).map((e) => e.at.getTime()));
   const from = starts.length ? new Date(Math.min(...starts)) : null, last = ends.length ? new Date(Math.max(...ends)) : null;
-  add(x.pack ? 'Packed' : 'Made', x.made);
-  add('Time taken', from ? `${plant(from)} to ${last ? plant(last) : 'now'}${last && last > from ? ` (${took(from, last)})` : ''}` : 'Not started');
+  add(x.pack ? 'Packed' : 'Made', `${x.made}. ${from ? `${plant(from)} to ${last ? plant(last) : 'now'}${last && last > from ? ` (${took(from, last)})` : ''}` : 'Not started'}`);
 
   // The output: the yield of every stage that has one; the last of them is the batch's own.
   const yields = worked.filter((v) => gmp(v) === 'yield').flatMap((v) => x.checks(v).filter((c) => c.name === 'yield' && c.result).map((c) => ({ v, c })));
@@ -53,7 +52,7 @@ export function batchSummary(x: SummaryInput): SummaryRow[] {
   const lots = new Set<string>();
   for (const v of worked) if (/weigh|dispens|issue|lubricate/.test(x.blockOf(v)?.id ?? '')) {
     const l = v.values.lot; if (typeof l === 'string') lots.add(l);
-    const more = v.values.lots; if (Array.isArray(more)) for (const m of more) if ((m as { lot?: string }).lot) lots.add((m as { lot: string }).lot);
+    const more = v.values.lots; if (Array.isArray(more)) for (const m of more) if ((m as unknown as { lot?: string }).lot) lots.add((m as unknown as { lot: string }).lot);
   }
   const dispensed = x.annexes.find((a) => a.kind === 'dispensing' || a.kind === 'materials');
   if (lots.size) add('Materials', `${plural(lots.size, 'lot')} used: ${list([...lots])}${dispensed?.verdict ? `. ${dispensed.source} report: ${dispensed.verdict === 'pass' ? 'all in order' : 'NOT all in order'}` : ''}`, dispensed?.verdict === 'fail' ? 'bad' : 'good');
@@ -62,7 +61,7 @@ export function batchSummary(x: SummaryInput): SummaryRow[] {
   const rooms = new Set<string>(), machines = new Set<string>();
   for (const v of worked) for (const f of x.blockOf(v)?.fields ?? []) { const i = v.values[f.name]; if (item(i)) (f.kind === 'room' ? rooms : machines).add(i.code); }
   const clear = worked.filter((v) => gmp(v) === 'line-clearance' || /clearance/.test(x.blockOf(v)?.id ?? ''));
-  if (rooms.size || machines.size) add('Rooms and machines', [rooms.size ? `${plural(rooms.size, 'room')}: ${list([...rooms])}` : '', machines.size ? `${plural(machines.size, 'machine')}: ${list([...machines], 10)}` : ''].filter(Boolean).join('. '));
+  if (rooms.size || machines.size) add('Rooms and machines', [rooms.size ? `${plural(rooms.size, 'room')}: ${list([...rooms])}` : '', machines.size ? `${plural(machines.size, 'machine')}: ${list([...machines].map((m) => m.replaceAll('-', '\u2011')), 10)}` : ''].filter(Boolean).join('. '));
   if (clear.length) {
     const bad = clear.filter((v) => x.checks(v).some(failed)), second = clear.filter((v) => v.events.some((e) => e.kind === 'checked'));
     add('Line clearance', `${plural(clear.length, 'line clearance')} done, ${second.length === clear.length ? 'every one accepted' : `${second.length} accepted`} by a second person${bad.length ? `; ${bad.length} with a check not met` : ''}`, bad.length ? 'bad' : second.length === clear.length ? 'good' : 'wait', bad.map((v) => ({ text: x.stepName(v), to: to(v) })));
