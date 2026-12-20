@@ -45,13 +45,24 @@ export function FieldInput({ f, unit, saved, picks = [], note, options = [], loa
   // A refusal is brought fully into view, above the sticky action bar (scroll-margin in floor.css).
   const errorRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => { if (error) errorRef.current?.scrollIntoView({ block: 'nearest' }); }, [error]);
-  useEffect(() => { setRaw(f.count && !Array.isArray(initial) ? Array<string>(f.count).fill('') : initial); }, [savedKey]);
+  // A value typed but not saved yet (a reading typed before the lot was picked) is kept when the page reloads, and
+  // saved again so the checks run against the new target; only a saved change from elsewhere replaces what is shown.
+  const typed = useRef<Raw | null>(null);
+  const sending = useRef<string | null>(null);
+  useEffect(() => {
+    const t = typed.current;
+    if (typeof t === 'string' && t.trim() && JSON.stringify(t.trim()) !== savedKey && onSave) { void save(t.trim()); return; }
+    typed.current = null;
+    setRaw(typeof f.count === 'number' && !Array.isArray(initial) ? Array<string>(f.count).fill('') : initial);
+  }, [savedKey]);
 
   const set = (v: Raw) => { setRaw(v); setError(''); onChange?.(v); };
   const save = async (v: Raw | Pick) => {
-    if (!onSave || JSON.stringify(v) === savedKey) return;
-    setStatus('saving');
-    try { await onSave(v); setStatus('saved'); } catch (e) { setStatus(''); setError(plainError(e)); }
+    const key = JSON.stringify(v);
+    // Enter saves, and leaving the field saves again: the same value on its way is sent once.
+    if (!onSave || key === savedKey || key === sending.current) return;
+    sending.current = key; setStatus('saving');
+    try { await onSave(v); typed.current = null; setStatus('saved'); } catch (e) { setStatus(''); setError(plainError(e)); } finally { sending.current = null; }
   };
   const blurSave = () => typeof raw === 'string' && raw.trim() && void save(raw.trim());
   const enter = (e: React.KeyboardEvent<HTMLInputElement>) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); };
@@ -147,6 +158,24 @@ export function FieldInput({ f, unit, saved, picks = [], note, options = [], loa
     input = onSave
       ? <div className="recorded">{saved !== undefined && <span>{valueText(saved)}</span>}<button type="button" className="big" disabled={disabled} onClick={() => void save('now')}>{saved === undefined ? 'Record the time now' : 'Record again'}</button></div>
       : <p className="muted">The server records the time when you save.</p>;
+  } else if (f.scan) {
+    // A label's code (client review, 19 Dec 2026): a scanner types it and presses Enter; every code stays in the box until
+    // "Check", so several containers are scanned one after another.
+    const text = raw as string;
+    const codes = text.split(/\s+/).filter(Boolean);
+    const submit = (e: FormEvent) => { e.preventDefault(); if (text.trim()) void save(text.trim()); };
+    input = f.scan === 'material' ? (
+      <form className="scan" onSubmit={submit}>
+        <textarea id={id} rows={Math.min(6, codes.length + 1)} autoComplete="off" spellCheck={false} value={text} disabled={disabled} maxLength={2000} placeholder="Scan each container, one after another" onChange={(e) => set(e.target.value)} />
+        <div className="scan-foot"><button className="big" type="submit" disabled={disabled || !codes.length || JSON.stringify(text.trim()) === savedKey}>Check {codes.length > 1 ? `these ${codes.length} codes` : 'the code'}</button>
+          <span className="muted small">{codes.length ? `${codes.length} scanned` : 'No scanner? Type the code printed under the label\'s picture.'}</span></div>
+      </form>
+    ) : (
+      <form className="scan" onSubmit={submit}>
+        <input id={id} className="text" autoComplete="off" spellCheck={false} value={text} disabled={disabled} maxLength={200} placeholder={{ batch: 'Scan the batch label', bulk: 'Scan the batch label on the trays', issued: 'Scan the issue label', room: 'Scan the room or line' }[f.scan]} onChange={(e) => set(e.target.value)} onBlur={blurSave} />
+        {!text && <span className="muted small">No scanner? Type the code printed under the label's picture.</span>}
+      </form>
+    );
   } else {
     input = <>
       <input id={id} className="text" type={f.date ? 'date' : 'text'} autoComplete="off" value={raw as string} disabled={disabled} maxLength={f.kind === 'lot' ? 60 : 2000} list={options.length ? `${id}-list` : undefined}
@@ -155,9 +184,9 @@ export function FieldInput({ f, unit, saved, picks = [], note, options = [], loa
     </>;
   }
   return (
-    <div className="fl-field">
+    <div className={f.kind === 'yes-no' ? 'fl-field fl-check' : 'fl-field'}>
       <label className="lbl" htmlFor={f.count || (f.qc === true && results) || (f.qc === 'in_process' && inProcess) || ['yes-no', 'choice', 'machine', 'room', 'timer'].includes(f.kind) ? undefined : id}>
-        <span>{f.label}{f.optional && <small> (if it applies)</small>}</span>
+        <span>{f.label}{f.cpp && <b className="cpp" title="Critical process parameter">CPP</b>}{f.optional && !f.pulled && <small> (if it applies)</small>}</span>
         {status === 'saving' && <span className="saving">Saving…</span>}
         {status === 'saved' && <span className="saved">✓ Saved</span>}
       </label>

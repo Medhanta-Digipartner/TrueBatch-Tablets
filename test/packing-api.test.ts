@@ -1,3 +1,6 @@
+import { PDFDocument } from 'pdf-lib';
+import { batchAnnexes } from '../server/annexes.js';
+import { pageFrame, render } from '../server/pdf.js';
 import { plantDate } from '../shared/plant-time.js';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -14,6 +17,7 @@ import { packing } from './packing-fixture.js';
 import { openSteps, returnsOf, usesOfLot } from '../shared/engine/index.js';
 import { expiryMonth } from '../shared/templates/index.js';
 import { findBlock } from '../shared/blocks/index.js';
+import { PACK_AFTER_CHECKS, PACK_LINE_CHECKS } from '../shared/blocks/pack-control.js';
 
 // TrueBatch Tablets Packing through its own server: its own permission codes, a packing batch issued from a RELEASED
 // bulk batch read from TrueBatch Tablets' batch_fact_v1 (a fake provider schema, read with packing's restricted login),
@@ -105,7 +109,7 @@ describe('TrueBatch Tablets Packing: its own product on the platform', () => {
     expect([m.product, m.database]).toEqual(['truebatch_packing', 'truebatch_packing']);
     for (const p of m.permissions) expect(p.code).toMatch(/^truebatch_packing(\.[a-z0-9_]+)+$/);
     // deviation_note_v1: the bulk batch's deviation notes, for QA's release review (whole-suite run, S24).
-    expect(m.reads.truebatch).toEqual(['batch_fact_v1', 'deviation_note_v1']);
+    expect(m.reads.truebatch).toEqual(['batch_fact_v1', 'deviation_note_v1', 'batch_record_v1']);
     expect(m.publishes).toEqual(['packing_batch_v1', 'equipment_use_v1', 'material_use_v1', 'deviation_note_v1', 'lab_request_v1', 'master_lab_field_v1', 'pack_v1', 'step_signature_v1', 'master_version_v1', 'printed_material_v1', 'line_check_v1', 'batch_certification_v1']);
   });
 
@@ -211,7 +215,7 @@ describe('a packing batch from a released bulk batch', () => {
     expect(b.batch.actions).toEqual(['terminate']);
     // In production the packing record says what is still to come.
     const live = pdfJson(batchRecordDoc(await recordInput(t.sql, (await loadBatch(t.sql, id))!), 'QA1'));
-    for (const text of ['not reconciled yet', '"not started"']) expect(live).toContain(text);
+    for (const text of ['not reconciled yet', '"Not started"']) expect(live).toContain(text);
     // The window asks, per lot issued, what went back to stores unused: up to what was issued, in the published unit.
     // The bulk tablets issued come first: what went back of them can be issued to another packing batch (bulkLeft).
     expect((b.batch as unknown as { issued: object[] }).issued).toEqual([{ lot: 'TB260004', material: 'bulk PRD-001 · Examplol 100 mg tablets', value: '50000', unit: 'tablets' }, { lot: 'FOIL-9', material: 'PM-101 · Printed aluminium foil', value: '1250', unit: 'm' }, { lot: 'PVC-9', material: expect.stringMatching(/^PM-102 · /), value: '800', unit: 'm' }]);
@@ -241,8 +245,8 @@ describe('a packing batch from a released bulk batch', () => {
     for (const text of ['Lot FOIL-9: 1250 m · 1.2 Issue Printed aluminium foil (PM-101)', 'not issued · 1.4 Issue Carton (PM-103)', 'not issued · 1.5 Issue Leaflet (PM-104)']) expect(record).toContain(text);
     expect(record).not.toContain('Lot —');
     // What it stopped before doing reads "terminated", never as still to come (owner, 16 Nov 2026).
-    for (const text of ['"not reconciled (terminated)"', '"terminated, not started"']) expect(record).toContain(text);
-    expect(record).not.toMatch(/\byet\b|"not started"|"in progress"/);
+    for (const text of ['"not reconciled (terminated)"', '"Terminated, not started"']) expect(record).toContain(text);
+    expect(record).not.toMatch(/\byet\b|"Not started"|"In progress"|so far/);
     expect((await issue({ line: 'ln-2', bulk: 'TB260004', tablets: '50000' })).statusCode).toBe(200);
   });
 
@@ -383,19 +387,22 @@ describe('a packing batch from a released bulk batch', () => {
     for (const text of ['Packing record TP', 'TrueBatch Tablets Packing', 'batch TB260001', 'expiry 10/2028', 'QC report QC-26-0101', 'Packing materials', 'Lot FOIL-1: 1250 m', '1176 m used',
       'Bulk deviations not checked (TrueBatch Tablets link down): bulk batch TB260001; QA confirmed by hand (typed): Checked in DIVE: none open for TB260001']) expect(pdf).toContain(text);
     // A count in master data's name for it (cartons in nos), as on screen and in MMS: per pack (1 carton per 10 packs, not 0.1 nos), the lots issued, the values.
-    for (const text of ['"1 carton per 10 packs"', 'Lot CARTON-1: 1000 nos', 'Quantity issued: 1000 nos', 'Used in good packs: 980 nos']) expect(pdf).toContain(text);
-    for (const text of ['"0.1 units"', '"0.1 nos"', 'Lot CARTON-1: 1000 units', 'Quantity issued: 1000 units']) expect(pdf).not.toContain(text);
+    for (const text of ['"1 carton per 10 packs"', 'Lot CARTON-1: 1000 nos']) expect(pdf).toContain(text);
+    // A label beside its value (the record's value grid).
+    for (const re of [/"Quantity issued".{0,200}?"1000 nos"/, /"Used in good packs".{0,200}?"980 nos"/]) expect(pdf).toMatch(re);
+    for (const text of ['"0.1 units"', '"0.1 nos"', 'Lot CARTON-1: 1000 units', '"1000 units"']) expect(pdf).not.toContain(text);
     // The reconciliation's worked line counts as its fields do, in the steps and in the packing materials table.
     expect(pdf).toMatch(/\(980 nos used \+ \d+ nos destroyed \+ \d+ nos returned\) ÷ 1000 nos/);
     expect(pdf).not.toMatch(/\d+ units (used|destroyed|returned)|÷ 1000 units/);
     // A new batch's counts in packs, whole, and the leak test's plan in plain words (17 Nov 2026 run, F22/F24/F39).
     // Screen round 3 Dec 2026 (D9): whole numbers of five digits or more grouped as on the pages.
-    for (const text of ['Packs tested: 20 packs', 'Packs that leak: 0 packs', 'Leak test (AQL): Sample 20 of 10,000 (level S-2). leaking: accept 0, reject 1 (AQL 0.65); found 0: accept.',
-      'Theoretical packs: 10,000 packs', '1,00,000 tablets ÷ 10 tablets = 10,000 packs', 'Cartons checked: 10 nos',
-      'Good packs in finished cartons: 9800 packs', '9800 packs ÷ 10,000 packs × 100 = 98.0 %', '10 tablets × 9800 packs = 98,000 tablets']) expect(pdf).toContain(text);
+    for (const text of ['Sample 20 of 10,000 (level S-2). leaking: accept 0, reject 1 (AQL 0.65); found 0: accept.',
+      '10,000 packs', '1,00,000 tablets ÷ 10 tablets = 10,000 packs', 
+      '9800 packs ÷ 10,000 packs × 100 = 98.0 %', '10 tablets × 9800 packs = 98,000 tablets']) expect(pdf).toContain(text);
+    for (const [l, v] of [['Packs tested', '20 packs'], ['Packs that leak', '0 packs'], ['Cartons checked', '10 nos'], ['Good packs in finished cartons', '9800 packs']]) expect(pdf, l).toMatch(new RegExp(`"${l}".{0,400}?"${v}"`));
     expect(pdf).not.toMatch(/Packs (tested|that leak): \d+ units|Theoretical packs: \d+ units|\d\.0+ packs|Lot 10000, level/);
     // A check's line that states its own question says it once.
-    expect(pdf).toContain('Packing finished: ');
+    expect(pdf).toContain('"Packing finished"');
     expect(pdf).not.toMatch(/Packing finished: Packing finished/i);
     const res = await as('qa1', 'GET', `/api/batches/${id}/pdf`);
     expect(res.headers['content-type']).toContain('application/pdf');
@@ -642,5 +649,53 @@ describe('release 1.28.44: the camera challenge in line_check_v1', () => {
     const f = findBlock({ id: 'vision-challenge', version: 1 })!.fields;
     expect(f.filter((x) => x.optional).map((x) => [x.name, x.kind, x.options])).toEqual([['device', 'choice', ['camera', 'code reader', 'label counter']],
       ['occasion', 'choice', ['start', 'every N packs', 'end', 'after a stop']]]);
+  });
+});
+
+describe('client review, 20 Dec 2026: the complete packing record', () => {
+  const pages = async (res: { rawPayload: Buffer }) => (await PDFDocument.load(res.rawPayload)).getPageCount();
+  const one = () => t.owner<{ id: number; batch_no: string }[]>`select b.id::int, b.batch_no from batches b join step_events e on e.batch_id = b.id where e.payload->'values'->>'bulk' = 'TB260001' order by b.id limit 1`.then((r) => r[0]!);
+
+  it('TB-P10 the packing record carries the whole batch record of the bulk tablets; one not there yet is said', async () => {
+    const { id } = await one();
+    const pdf = async () => { const r = await as('qa1', 'GET', `/api/batches/${id}/pdf`); expect(r.statusCode, r.body.slice(0, 300)).toBe(200); return r; };
+    const without = await pages(await pdf()); // no view yet: the index says the batch record is not attached
+    const batch = await render(pageFrame('Batch record TB260001', 'QA', [{ text: 'Stage 1', id: 's1' }, { text: 'Stage 2', id: 's2', pageBreak: 'before' }]));
+    await t.owner.unsafe(`create table ${TB}.batch_record_v1 (batch_number text, made_at timestamptz default now(), contents jsonb, pdf bytea); grant select on ${TB}.batch_record_v1 to ${PACKING_APP_ROLE}`);
+    await t.owner`insert into ${t.owner(`${TB}.batch_record_v1`)} (batch_number, contents, pdf) values ('TB260001', ${t.owner.json([{ title: 'Stage 1', id: 's1' }, { title: 'Stage 2', id: 's2' }])}, ${batch})`;
+    const res = await pdf();
+    expect(res.headers['content-disposition']).toMatch(/^attachment; filename="packing-record-TP\d{6}\.pdf"$/);
+    expect(await pages(res)).toBe(without + 2);
+  });
+
+  it('TB-P11 every deviation of the batch is attached with its investigation, its CAPAs and who signed', async () => {
+    const { id, batch_no: no } = await one();
+    await t.owner.unsafe(`
+      create table ${TB}.deviation_detail_v1 (number text, status text, title text, classification text, event_at timestamptz, raised_by text, raised_at timestamptz, investigator text, root_cause text, root_cause_category text, five_whys text, batch_disposition text, closed_by text, closed_at timestamptz);
+      create table ${TB}.capa_v1 (number text, status text, description text, due_date date, deviation_number text, closed_at timestamptz);
+      grant select on ${TB}.deviation_detail_v1, ${TB}.capa_v1 to ${PACKING_APP_ROLE};
+      insert into ${TB}.deviation_v1 (number, status, batch, batch_norm, title) values ('DEV-2026-0090', 'closed', '${no}', '${no.toLowerCase()}', 'Label roll changed late');
+      insert into ${TB}.deviation_detail_v1 values ('DEV-2026-0090', 'closed', '${'Label roll changed late '.repeat(8)}cleaned a', 'minor', '2026-11-10 05:00+00', 'OP ONE', '2026-11-10 06:00+00', 'QA ONE', 'No low-roll alarm', 'machine', 'Why 1 / Why 2', 'Batch released', 'QA ONE', '2026-11-12 06:00+00');
+      insert into ${TB}.capa_v1 values ('CAPA-1', 'closed', 'Fit a low-roll alarm', '2026-11-20', 'DEV-2026-0090', '2026-11-18 06:00+00'), ('CAPA-2', 'open', 'Sent to ASSURE', null, 'DEV-2026-0090', null);`);
+    const qms = t.app.links.qms;
+    Object.assign(t.app.links, { qms: { ...qms, capas: async () => ({ state: 'ok', value: [{ capa_number: 'QCAPA-1', deviation_number: 'DEV-2026-0090', dev_capa_number: 'CAPA-2', title: 'Low-roll alarm on every line', status: 'in_progress', status_text: 'Being implemented', effective: null, owner_name: 'QA ONE', plan_owner_name: 'ENG ONE',
+      corrective_actions: [{ action: 'none' }], preventive_actions: [{ action: 'Fit the alarm', owner: 'ENG ONE', due: '2026-12-20' }] }] }) } });
+    try {
+      const a = (await batchAnnexes(t.app, t.sql, (await loadBatch(t.sql, id))!)).find((x) => x.kind === 'deviation')!;
+      expect(a).toMatchObject({ reference: 'DEV-2026-0090', source: 'DIVE' });
+      expect(a.facts![0]![1]).toBe(`${'Label roll changed late '.repeat(8)}cleaned …`);   // cut by DIVE at 200 characters: whole words only
+      expect(a.verdict).toBeUndefined();
+      const [investigation, capa, signed] = a.tables.map((x) => x.rows.map((r) => r.cells));
+      expect(investigation).toEqual([['Why it happened', 'Why 1\nWhy 2'], ['Root cause', 'No low-roll alarm Category: machine.'], ['Decision on the batch', 'Batch released']]);
+      // CAPA-2 went to ASSURE: it is shown once, as ASSURE has it.
+      expect(capa!.map((c) => c.slice(0, 2))).toEqual([['QCAPA-1', 'ASSURE'], ['CAPA-1', 'DIVE']]);
+      expect(capa![0]).toEqual(['QCAPA-1', 'ASSURE', 'Low-roll alarm on every line', '—', 'Fit the alarm (ENG ONE, due 20 Dec 2026)', 'ENG ONE', '—', 'Being implemented', 'Not checked yet']);
+      expect(signed!.map((c) => c.slice(0, 2))).toEqual([['Raised', 'OP ONE'], ['Closed', 'QA ONE']]);
+      const p = await as('qa1', 'GET', `/api/batches/${id}/reports/${a.id}/pdf`);
+      expect([p.statusCode, p.headers['content-type']]).toEqual([200, 'application/pdf']);
+    } finally {
+      Object.assign(t.app.links, { qms });
+      await t.owner.unsafe(`delete from ${TB}.deviation_v1 where number = 'DEV-2026-0090'`);
+    }
   });
 });

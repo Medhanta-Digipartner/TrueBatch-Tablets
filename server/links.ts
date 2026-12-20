@@ -27,12 +27,14 @@ const isCut = (e: unknown) => {
 type View = (name: string) => postgres.Helper<string, []>;
 export interface Link {
   provider: Provider;
+  linked: boolean;
   read<T>(f: (q: Sql, view: View) => Promise<T>): Promise<Read<T>>;
 }
 /** One provider's link: its connection (null when absent) and the schema of its published views. */
 export function link(provider: Provider, q: Sql | null, schema = 'report'): Link {
   return {
     provider,
+    linked: !!q,
     async read(f) {
       if (!q) return { state: 'absent' };
       try { return { state: 'ok', value: await f(q, (name) => q(`${schema}.${name}`)) }; } catch (e) {
@@ -43,7 +45,20 @@ export function link(provider: Provider, q: Sql | null, schema = 'report'): Link
   };
 }
 
+/** Reads a view the provider may not publish yet (an older release, or one not granted): nothing then. */
+async function optional<T>(f: () => Promise<readonly T[]>): Promise<readonly T[]> {
+  try { return await f(); } catch (e) { if (['42P01', '3F000'].includes((e as { code?: string }).code ?? '')) return []; throw e; }
+}
+
 // ---- Deviations: report.deviation_v1 (published now).
+type Text = string | null | undefined;
+export interface DeviationDetail { number: string; status: string; title?: Text; classification?: Text; planned?: boolean | null; event_at?: Text; opened_at?: Text; raised_by?: Text; raised_at?: Text; classified_by?: Text; classified_at?: Text;
+  investigator?: Text; initial_impact?: Text; impact_assessment?: Text; five_whys?: Text; root_cause?: Text; root_cause_category?: Text; conclusion?: Text; final_impact?: Text; other_batches?: string[] | null; no_other_batches_reason?: Text;
+  batch_disposition?: Text; no_capa_reason?: Text; closure_summary?: Text; investigation_signed_by?: Text; investigation_signed_at?: Text; approved_by?: Text; approved_at?: Text; closed_by?: Text; closed_at?: Text; equipment_code?: Text; equipment_name?: Text }
+export interface DiveCapa { number: string; status: string; description?: Text; due_date?: Text; closed_at?: Text; closed_by?: Text; effectiveness_result?: Text }
+interface CapaAction { action?: Text; owner?: Text; due?: Text }
+export interface QmsCapa { capa_number: string; deviation_number: string; title?: Text; status_text?: Text; status: string; owner_name?: Text; plan_owner_name?: Text; due_date?: Text; closed_at?: Text; root_cause?: Text; corrective_actions?: CapaAction[] | null; preventive_actions?: CapaAction[] | null;
+  effectiveness_criteria?: Text; effectiveness_result?: Text; effective?: boolean | null; dev_capa_number?: Text }
 export interface DeviationRead { number: string; status: string; title: string | null; closedAt: string | null }
 type DevRow = { number: string; status: string; title: string | null; closed_at: string | null };
 const dev = (r: DevRow): DeviationRead => ({ number: r.number, status: r.status, title: r.title, closedAt: r.closed_at });
@@ -57,6 +72,12 @@ export const deviationsClient = (l: Link) => ({
     select distinct on (source_ref) source_ref, number, status, title, closed_at from (
       select to_jsonb(d) ->> 'source_ref' as source_ref, number, status, title, closed_at::text from ${v('deviation_v1')} d) x
     where source_ref = any(${refs}) order by source_ref, number`).map((r) => [r.source_ref, dev(r)]))),
+  // The whole of these deviations, for the report attached to the record (client review, 20 Dec 2026): what happened, the
+  // investigation, the decision and DIVE's own CAPAs. Empty from a DIVE without the views.
+  details: (numbers: string[]) => l.read(async (q, v) => ({
+    deviations: await optional(() => q<{ d: DeviationDetail }[]>`select to_jsonb(d) as d from ${v('deviation_detail_v1')} d where number = any(${numbers}) order by number`).then((r) => r.map((x) => x.d)),
+    capas: await optional(() => q<{ c: DiveCapa }[]>`select to_jsonb(c) as c from ${v('capa_v1')} c where deviation_number = any(${numbers}) order by number`).then((r) => r.map((x) => x.c)),
+  })),
   // The deviations that name the batch, matched as Deviations matches batches (its batch_norm).
   byBatch: (batchNo: string) => l.read(async (q, v) => (await q<DevRow[]>`
     select distinct on (number) number, status, title, closed_at::text from ${v('deviation_v1')}
@@ -79,6 +100,8 @@ export function namesProduct(c: ChangeRead, product: { productCode: string; prod
   return [product.productCode, product.productName].some((x) => x.trim() && word(x.trim()).test(p)) ? 'yes' : 'no';
 }
 export const qmsClient = (l: Link) => ({
+  // The CAPAs ASSURE holds for these deviations (capa_v1), for the report attached to the record.
+  capas: (deviations: string[]) => l.read(async (q, v) => (await optional(() => q<{ c: QmsCapa }[]>`select to_jsonb(c) as c from ${v('capa_v1')} c where deviation_number = any(${deviations}) order by capa_number`)).map((x) => x.c)),
   change: (number: string) => l.read(async (q, v) => {
     const [r] = await q<CcRow[]>`select number, status, title, products, qa_approved_at::text from ${v('change_v1')} where number = ${number} limit 1`;
     return r ? cc(r) : null;
@@ -95,20 +118,62 @@ export const qmsClient = (l: Link) => ({
 export interface EquipmentStatus {
   code: string; state: string; fitForUse: boolean; blockers: string[]; warnings: string[]; inUseBatch: string | null;
   cleanedAt: string | null; cleanedBy: string | null; checkedAt: string; onlyProduct: string | null;
+  cleanUntil?: string | null; calibrationDue?: string | null; qualification?: string | null;
 }
+// One activity of LEAD, as it stands now: who did it, who checked (and released) it.
+export interface LeadEntry { id: string; code: string; masterId: string | null; type: string; subtype: string | null; start: string | null; end: string | null; batch: string | null; result: string | null;
+  performedBy: string | null; verifiedBy: string | null; verifiedAt: string | null; releasedBy: string | null; agent: string | null; enteredBy: string | null; data: Record<string, unknown> }
+type EntryRow = { entry_id: string; equipment_code: string; equipment_master_id: string | null; type: string; subtype: string | null; activity_start: Date | null; activity_end: Date | null; batch: string | null;
+  result: string | null; performed_by: string | null; verified_by: string | null; verified_at: Date | null; released_by: string | null; cleaning_agent: string | null; entered_by: string | null; data: Record<string, unknown> | null };
+const entryOf = (r: EntryRow): LeadEntry => ({ id: r.entry_id, code: r.equipment_code, masterId: r.equipment_master_id, type: r.type, subtype: r.subtype, start: r.activity_start?.toISOString() ?? null,
+  end: r.activity_end?.toISOString() ?? null, batch: r.batch, result: r.result, performedBy: r.performed_by, verifiedBy: r.verified_by, verifiedAt: r.verified_at?.toISOString() ?? null,
+  releasedBy: r.released_by, agent: r.cleaning_agent, enteredBy: r.entered_by, data: r.data ?? {} });
+const entriesOf = (q: Sql, v: View, ids: string[]) => q`
+  select * from (select distinct on (entry_id) entry_id::text, change, equipment_code, equipment_master_id::text, type, subtype, activity_start, activity_end, batch, result,
+      performed_by, verified_by, verified_at, released_by, cleaning_agent, to_jsonb(x) ->> 'entered_by' as entered_by, to_jsonb(x) -> 'data' as data
+    from ${v('entry_v1')} x where equipment_master_id::text = any(${ids}) order by entry_id, version desc) e
+  where change !~* 'void|cancel|delet' order by activity_end nulls last, entry_id`;
+// The provider publishes no such view, or this product may not read it: there is nothing, the link is not down.
+const noView = (e: unknown) => ['42P01', '42501', '42703'].includes((e as { code?: string }).code ?? '');
+
 // A status older than this is not used (never stale data): the link counts as down.
 export const STATUS_MAX_AGE_MS = 5 * 60_000;
 export const logbookClient = (l: Link) => ({
   status: (masterId: string) => l.read(async (q, v) => {
     const [r] = await q<{ code: string; state: string; fit_for_use: boolean; blockers: string[] | null; warnings: string[] | null; in_use_batch: string | null;
-      cleaned_at: string | null; cleaned_by: string | null; checked_at: Date; age_ms: number; only_product: string | null }[]>`
+      cleaned_at: string | null; cleaned_by: string | null; checked_at: Date; age_ms: number; only_product: string | null; clean_until: string | null; calibration_due: string | null; qualification: string | null }[]>`
       select code, state, fit_for_use, blockers, warnings, in_use_batch, cleaned_at::text, cleaned_by, checked_at,
-        extract(epoch from now() - checked_at) * 1000 as age_ms, nullif(to_jsonb(s) ->> 'only_product', '') as only_product
+        extract(epoch from now() - checked_at) * 1000 as age_ms, nullif(to_jsonb(s) ->> 'only_product', '') as only_product,
+        to_jsonb(s) ->> 'clean_until' as clean_until, to_jsonb(s) ->> 'calibration_due' as calibration_due, to_jsonb(s) ->> 'qualification' as qualification
       from ${v('equipment_status_v1')} s where master_id::text = ${masterId} limit 1`;
     if (!r) return null;
     if (Number(r.age_ms) > STATUS_MAX_AGE_MS) return 'stale' as const;
     return { code: r.code, state: r.state, fitForUse: r.fit_for_use, blockers: r.blockers ?? [], warnings: r.warnings ?? [], inUseBatch: r.in_use_batch,
-      cleanedAt: r.cleaned_at, cleanedBy: r.cleaned_by, checkedAt: r.checked_at.toISOString(), onlyProduct: r.only_product } satisfies EquipmentStatus;
+      cleanedAt: r.cleaned_at, cleanedBy: r.cleaned_by, checkedAt: r.checked_at.toISOString(), onlyProduct: r.only_product, cleanUntil: r.clean_until, calibrationDue: r.calibration_due,
+      qualification: r.qualification } satisfies EquipmentStatus;
+  }),
+  // The last cleaning of a machine or room that a second person checked, and the last sterilisation in place that passed
+  // (client review, 19 Dec 2026: how a machine was accepted). entry_v1, each entry as it stands now; null when LEAD has
+  // none, or publishes no entry_v1 this product may read.
+  accepted: (masterId: string) => l.read(async (q, v) => {
+    try {
+      const rows = await q<EntryRow[]>`${entriesOf(q, v, [masterId])}`;
+      const last = (types: string[]) => rows.filter((r) => types.includes(r.type) && r.verified_at && r.result !== 'fail').at(-1) ?? null;
+      const c = last(['equipment_cleaning', 'area_cleaning']);
+      const s = last(['steriliser_cycle']);
+      return { cleaning: c && entryOf(c), sterilised: s && entryOf(s) };
+    } catch (e) { if (noView(e)) return { cleaning: null, sterilised: null }; throw e; }
+  }),
+  // Every entry of these machines and rooms that ended in the window, oldest first, and their last calibrations.
+  entries: (masterIds: string[], from: string, to: string) => l.read(async (q, v) => {
+    try {
+      const rows = await q<EntryRow[]>`${entriesOf(q, v, masterIds)}`;
+      return rows.map(entryOf).filter((e) => e.end && e.end >= from && e.end <= to);
+    } catch (e) { if (noView(e)) return []; throw e; }
+  }),
+  // Every entry of these machines and rooms as it stands now, oldest first, those still open too (a breakdown not repaired).
+  book: (masterIds: string[]) => l.read(async (q, v) => {
+    try { return (await q<EntryRow[]>`${entriesOf(q, v, masterIds)}`).map(entryOf).sort((a, b) => (a.start ?? '').localeCompare(b.start ?? '')); } catch (e) { if (noView(e)) return []; throw e; }
   }),
   // The master-data ids of every machine, instrument and room the Logbook has, for the pick lists (only these can be used).
   // With each one not fit for use, its first blocker's headline ("Dirty", "Out of service"), to mark it in the picker.
@@ -179,6 +244,9 @@ const lockLots = (l: Link, lotNumbers: readonly string[]) => l.read(async (q, v)
     throw e;
   }
 });
+export interface BatchDispense { lineKey: string; materialCode: string | null; lotNumber: string; containerNo: number | null; gross: string; tare: string; net: string; unit: string; balanceCode: string | null;
+  boothCode: string | null; entry: string; toleranceResult: string; exceptionReason: string | null; qaDecidedBy: string | null; weighedBy: string | null; weighedAt: string | null; verifiedBy: string | null;
+  status: string; simulated: boolean }
 export const mmsClient = (l: Link) => ({
   lot: (lotNumber: string) => l.read((q, v) => readLot(q, v, lotNumber)),
   lockLot: async (lotNumber: string): Promise<Read<LotLock>> => {
@@ -208,6 +276,15 @@ export const mmsClient = (l: Link) => ({
       if (['42P01', '42501'].includes((e as { code?: string }).code ?? '')) return 'none' as const;
       throw e;
     }
+  }),
+  // Every weighing of the batch, for the dispensing report attached to its record.
+  batchDispenses: (batchNo: string, product: string) => l.read(async (q, v) => {
+    try {
+      return await q<BatchDispense[]>`select line_key as "lineKey", material_code as "materialCode", lot_number as "lotNumber", container_no::int as "containerNo", gross::text, tare::text, net::text, unit,
+          balance_code as "balanceCode", booth_code as "boothCode", entry, tolerance_result as "toleranceResult", exception_reason as "exceptionReason", qa_decided_by as "qaDecidedBy", weighed_by as "weighedBy",
+          weighed_at::text as "weighedAt", verified_by as "verifiedBy", status, coalesce((to_jsonb(d) ->> 'simulated')::boolean, false) as simulated
+        from ${v('dispense_v1')} d where lower(batch_number) = lower(${batchNo}) and to_jsonb(d) ->> 'product' = ${product} order by weighed_at, container_no limit 500`;
+    } catch (e) { if (noView(e)) return []; throw e; }
   }),
   // Dispensing ahead (1 Dec 2026): the lots MMS picked for the lines of a batch before the batch record has them
   // (report.dispense_lot_pick_v1), only this product's (product = the manifest's product name), the batch number matched
@@ -241,12 +318,15 @@ export const mmsClient = (l: Link) => ({
 // goodQuantity (owner, 17 Nov 2026: pull, don't type): its good_quantity, the good tablets of its reconciliation
 // (db/migrations/0015_batch_fact_output.sql), what the packing batch is issued; read through to_jsonb, so a view from
 // before the column was appended reads as null (the tablets are then typed).
-export interface BulkRead { batchNo: string; productCode: string | null; status: string; released: boolean; mfgDate: string | null; dataAsOf: string | null; goodQuantity: string | null }
-type BulkRow = { batch_number: string; product_code: string | null; status: string; released: boolean; mfg_date: string | null; data_as_of: string | null; good_quantity: string | null };
+export interface BulkRead { batchNo: string; productCode: string | null; status: string; released: boolean; mfgDate: string | null; dataAsOf: string | null; goodQuantity: string | null;
+  // What the packing record attaches of the bulk batch (20 Dec 2026); null from a view without them.
+  productName?: string | null; goodUnit?: string | null; releasedAt?: string | null; releasedBy?: string | null; completedAt?: string | null; masterVersion?: string | null; yieldPercent?: string | null }
+type BulkRow = { batch_number: string; product_code: string | null; status: string; released: boolean; mfg_date: string | null; data_as_of: string | null; good_quantity: string | null;
+  product_name: string | null; good_unit: string | null; released_at: string | null; released_by: string | null; completed_at: string | null; master_version: string | null; yield_percent: string | null };
 const bulkOf = (r: BulkRow): BulkRead => ({ batchNo: r.batch_number, productCode: r.product_code, status: r.status, released: r.released, mfgDate: r.mfg_date, dataAsOf: r.data_as_of,
-  goodQuantity: r.good_quantity });
+  goodQuantity: r.good_quantity, productName: r.product_name, goodUnit: r.good_unit, releasedAt: r.released_at, releasedBy: r.released_by, completedAt: r.completed_at, masterVersion: r.master_version, yieldPercent: r.yield_percent });
 const BULK_COLS = `batch_number, product_code, status, released, manufactured_on::text as mfg_date, data_as_of::text,
-  nullif(to_jsonb(f) ->> 'good_quantity', '') as good_quantity`;
+  nullif(to_jsonb(f) ->> 'good_quantity', '') as good_quantity, ${['product_name', 'good_unit', 'released_at', 'released_by', 'completed_at', 'master_version', 'yield_percent'].map((c) => `to_jsonb(f) ->> '${c}' as ${c}`).join(', ')}`;
 export const truebatchClient = (l: Link) => ({
   batch: (batchNo: string) => l.read(async (q, v) => {
     const [r] = await q<BulkRow[]>`select ${q.unsafe(BULK_COLS)} from ${v('batch_fact_v1')} f where batch_number = ${batchNo} limit 1`;
@@ -257,7 +337,13 @@ export const truebatchClient = (l: Link) => ({
   notes: (batchNo: string) => l.read(async (q, v) => (await q<{ source_ref: string; step: string | null; note: string | null; reference: string | null; status: string | null }[]>`
     select source_ref, step, note, reference, status from ${v('deviation_note_v1')} where batch_number = ${batchNo} order by note_id`)
     .map((r) => ({ sourceRef: r.source_ref, step: r.step, note: r.note, reference: r.reference, status: r.status }))),
-  // The released bulk batches of a product, for a pick list.
+  // The copy of the released batch's record (batch_record_v1), appended to the packing record; null: none made yet, or a
+  // TrueBatch Tablets from before the view.
+  record: (batchNo: string) => l.read(async (q, v) => {
+    const [r] = await optional(() => q<{ made_at: Date; contents: { title: string; id: string }[]; pdf: Uint8Array }[]>`select made_at, contents, pdf from ${v('batch_record_v1')} where batch_number = ${batchNo} limit 1`);
+    return r ? { madeAt: r.made_at, contents: r.contents, pdf: r.pdf } : null;
+  }),
+  // The released batches of a product, for a pick list.
   released: (productCode: string) => l.read(async (q, v) => (await q<BulkRow[]>`
     select ${q.unsafe(BULK_COLS)} from ${v('batch_fact_v1')} f where product_code = ${productCode} and released order by issued_at desc limit 100`).map(bulkOf)),
 });
@@ -343,6 +429,48 @@ export const operationsClient = (l: Link) => ({
   }),
 });
 
+// ---- Historian: the machines' own readings during a batch (client review, 19 Dec 2026), attached to its record:
+// cpv_parameter_v1 (one row per critical tag: count, average, lowest, highest, limits and the time outside them),
+// tag_hourly_v1 (the trend) and excursion_v1 (the alarms with who acknowledged them). Nothing is decided on them here.
+export interface MachineParameter { equipmentId: string; tag: string; description: string | null; unit: string | null; n: number; avg: string | null; min: string | null; max: string | null; sd: string | null;
+  lo: string | null; hi: string | null; limitRef: string | null; outsideSeconds: number; from: string; to: string; note: string | null }
+export interface MachinePoint { equipmentId: string; tag: string; at: string; avg: number; min: number; max: number }
+export interface MachineAlarm { equipmentId: string; tag: string; level: string | null; direction: string | null; limit: string | null; start: string; end: string | null; worst: string | null; unit: string | null;
+  acknowledgedBy: string | null; comment: string | null }
+export interface AirReading { tag: string; unit: string | null; at: string; avg: number; min: number; max: number }
+export const historianClient = (l: Link) => ({
+  linked: l.linked,
+  // The room readings of an air handling unit (HVAC) by the hour: temperature, humidity, pressure differences.
+  air: (unitId: string, from: string, to: string) => l.read(async (q, v) => (await q<{ name: string; unit: string | null; hour: Date; avg: number; min: number; max: number }[]>`
+    select h.name, t.unit, h.hour, h.avg::float8, h.min::float8, h.max::float8 from ${v('tag_hourly_v1')} h join ${v('tag_v1')} t on t.name = h.name
+    where h.equipment_id::text = ${unitId} and h.name ~ '(RoomTemp|RoomRH|RoomDP|FilterDP)$' and h.n > 0 and h.hour >= date_trunc('hour', ${from}::timestamptz) and h.hour <= ${to}::timestamptz
+    order by h.name, h.hour limit 5000`).map((r): AirReading => ({ tag: r.name, unit: r.unit, at: r.hour.toISOString(), avg: r.avg, min: r.min, max: r.max }))),
+  batch: (batchNo: string, equipmentIds: string[]) => l.read(async (q, v) => {
+    const parameters = (await q<{ equipment_id: string; tag: string; description: string | null; unit: string | null; n: string; avg: string | null; min: string | null; max: string | null; sd: string | null;
+      valid_lo: string | null; valid_hi: string | null; valid_ref: string | null; outside_seconds: string | null; batch_start: Date; batch_end: Date; window_note: string | null }[]>`
+      select p.equipment_id::text, p.tag, t.description, p.unit, p.n::text, p.avg::text, p.min::text, p.max::text, p.sd::text, p.valid_lo::text, p.valid_hi::text, p.valid_ref, p.outside_seconds::text,
+        p.batch_start, p.batch_end, p.window_note
+      from ${v('cpv_parameter_v1')} p left join ${v('tag_v1')} t on t.name = p.tag
+      where lower(p.batch_number) = lower(${batchNo}) and p.equipment_id::text = any(${equipmentIds}) and p.n > 0 and p.batch_end is not null order by p.tag limit 200`)
+      .map((r): MachineParameter => ({ equipmentId: r.equipment_id, tag: r.tag, description: r.description, unit: r.unit, n: Number(r.n), avg: r.avg, min: r.min, max: r.max, sd: r.sd, lo: r.valid_lo, hi: r.valid_hi,
+        limitRef: r.valid_ref, outsideSeconds: Number(r.outside_seconds ?? 0), from: r.batch_start.toISOString(), to: r.batch_end.toISOString(), note: r.window_note }));
+    if (!parameters.length) return { parameters, points: [] as MachinePoint[], alarms: [] as MachineAlarm[] };
+    const from = parameters.map((p) => p.from).sort()[0]!;
+    const to = parameters.map((p) => p.to).sort().at(-1)!;
+    const points = (await q<{ equipment_id: string; name: string; hour: Date; avg: number; min: number; max: number }[]>`
+      select equipment_id::text, name, hour, avg::float8, min::float8, max::float8 from ${v('tag_hourly_v1')} where name = any(${parameters.map((p) => p.tag)}) and n > 0
+        and hour >= date_trunc('hour', ${from}::timestamptz) and hour <= ${to}::timestamptz order by name, hour limit 5000`)
+      .map((r): MachinePoint => ({ equipmentId: r.equipment_id, tag: r.name, at: r.hour.toISOString(), avg: r.avg, min: r.min, max: r.max }));
+    const alarms = (await q<{ equipment_id: string; tag: string; level: string | null; direction: string | null; limit_value: string | null; start_ts: Date; end_ts: Date | null; worst: string | null; unit: string | null;
+      acknowledged_by: string | null; acknowledge_comment: string | null }[]>`
+      select equipment_id::text, tag, level, direction, limit_value::text, start_ts, end_ts, worst::text, unit, acknowledged_by, acknowledge_comment from ${v('excursion_v1')}
+      where lower(batch_number) = lower(${batchNo}) and equipment_id::text = any(${equipmentIds}) order by start_ts limit 200`)
+      .map((r): MachineAlarm => ({ equipmentId: r.equipment_id, tag: r.tag, level: r.level, direction: r.direction, limit: r.limit_value, start: r.start_ts.toISOString(), end: r.end_ts?.toISOString() ?? null,
+        worst: r.worst, unit: r.unit, acknowledgedBy: r.acknowledged_by, comment: r.acknowledge_comment }));
+    return { parameters, points, alarms };
+  }),
+});
+
 // ---- Loop round 3 (1 Dec 2026): the other TrueBatch products' live use of an MMS lot (their report.material_use_v1),
 // counted with this product's own when a lot is issued, so an issue never takes what another product used minutes ago
 // and MMS has not read yet. Each is read through its own link <PRODUCT>_DATABASE_URL (the platform writes it while the
@@ -399,6 +527,7 @@ export interface Links {
   recruitment: ReturnType<typeof recruitmentClient>;
   lims: ReturnType<typeof limsClient>;
   operations: ReturnType<typeof operationsClient>;
+  historian: ReturnType<typeof historianClient>;
   siblings: ReturnType<typeof siblingsClient>;
 }
 /** The links, from their connections (null: absent). `schema` lets tests point a provider at its own schema. */
@@ -414,5 +543,6 @@ export function links(c: Partial<Record<Provider, Sql | null>> = {}, schema: Par
     recruitment: recruitmentClient(link('recruitment', c.recruitment ?? null, schema.recruitment)),
     lims: limsClient(link('lims', c.lims ?? null, schema.lims)),
     operations: operationsClient(link('operations', c.operations ?? null, schema.operations)),
+    historian: historianClient(link('historian', c.historian ?? null, schema.historian)),
   };
 }

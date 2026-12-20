@@ -8,13 +8,17 @@ import { dispensingRooms, isBalance, machineRefusal, roomRefusal } from '../../s
 import { weighTarget } from '../../shared/engine/values.js';
 import { atReadability, counts, pickRefusal, pickWords, WEIGHED, type Taken } from '../../shared/engine/dispense.js';
 import { dispenseChanged, dispenses, refreshRequirements, standingPickOf, takeFromMms, takenValues, weighs } from '../dispense.js';
-import { handProblem, lineOf, mfgDateProblem, pullBulk, pullCoa, pullInProcess, pullItem, pullLot, pullQcResult, pulledWords, usableCoas, usableInProcess, usableResults } from '../pull.js';
+import { handProblem, lineOf, mfgDateProblem, pullBulk, pullCoa, pullInProcess, pullItem, pullLot, pullQcResult, pullAir, pulledWords, usableCoas, usableInProcess, usableResults } from '../pull.js';
 import { SignError, authenticateSigner, contentHash, sign, signBody } from '../signatures.js';
 import { masterVersion, shelfLifeDrift } from './masters.js';
 import { batchRecordDoc, type RecordInput, type Signature } from '../batch-record.js';
 import { render, sendPdf } from '../pdf.js';
 import { asked, findBlock, labelled } from '../../shared/blocks/index.js';
-import { PACKING_LINE } from '../../shared/blocks/format.js';
+import { LINE_OR_MACHINE, PACKING_LINE } from '../../shared/blocks/format.js';
+import { recordPdf } from '../record-copy.js';
+import { handPlace, readScan } from '../scan.js';
+import { annexDoc, batchAnnexes } from '../annexes.js';
+import { batchLabelsDoc } from '../labels.js';
 import { blocking, masterChecks } from '../../shared/master/checks.js';
 import type { MasterDoc } from '../../shared/master/schema.js';
 import { Dec } from '../../shared/templates/index.js';
@@ -91,7 +95,7 @@ const view = (l: LoadedBatch, read?: ReadonlyMap<string, DeviationStatus> | null
  * deviation filed from each note written without one, found by the note's source_ref (keyed filedKey(note)); null when
  * the link does not answer.
  */
-async function deviationsRead(app: FastifyInstance, l: LoadedBatch): Promise<{ read: Map<string, DeviationStatus> | null; link: LinkState }> {
+export async function deviationsRead(app: FastifyInstance, l: LoadedBatch): Promise<{ read: Map<string, DeviationStatus> | null; link: LinkState }> {
   const notes = l.events.filter((e) => e.kind === 'note');
   const refs = [...new Set(notes.flatMap((e) => (e.payload.reference ? [e.payload.reference] : [])))];
   const r = await app.links.deviations.byNumbers(refs);
@@ -230,13 +234,18 @@ const stepHash = (batchId: number, v: StepView) => contentHash('batch_step', bat
  * line it was issued to (the issue step's line). A later step that names a packing line (line clearance before and
  * after packing) takes only that line.
  */
-function issuedLineRefusal(doc: MasterDoc, events: readonly StepEvent[], key: StepKey, f: { kind: string; label: string; types?: readonly string[] }, item: { itemId: string; code: string }): string | null {
-  if (!doc.pack || (key.stage === 0 && key.step === 0) || f.kind !== 'machine' || f.types?.join() !== PACKING_LINE.join()) return null;
+function issuedLineRefusal(doc: MasterDoc, events: readonly StepEvent[], key: StepKey, f: { kind: string; label: string; types?: readonly string[] }, item: { itemId: string; code: string; type?: string | null }): string | null {
+  const lineField = (x: { types?: readonly string[] }) => x.types?.join() === PACKING_LINE.join();
+  // 20 Dec 2026: a stage of its own for the next machine of the line (the cartoner): another machine is taken where any
+  // machine is asked for, never another one of the line's own type (a second labeller).
+  const anyMachine = !f.types || f.types.join() === LINE_OR_MACHINE.join();
+  if (!doc.pack || (key.stage === 0 && key.step === 0) || f.kind !== 'machine' || !(lineField(f) || anyMachine)) return null;
   const issue = findBlock(doc.stages[0]!.steps[0]!.block);
-  const field = issue?.fields.find((x) => x.kind === 'machine' && x.types?.join() === PACKING_LINE.join())?.name;
+  const field = issue?.fields.find((x) => x.kind === 'machine' && lineField(x))?.name;
   if (!field) return null;
-  const line = currentValues(events.filter((e) => e.stage === 0 && e.sub === 1 && e.step === 0 && e.round === 1)).values[field] as { itemId?: string; code?: string } | undefined;
+  const line = currentValues(events.filter((e) => e.stage === 0 && e.sub === 1 && e.step === 0 && e.round === 1)).values[field] as { itemId?: string; code?: string; type?: string } | undefined;
   if (!line?.itemId || line.itemId === item.itemId) return null;
+  if (!lineField(f) && line.type && item.type && line.type.toLowerCase() !== item.type.toLowerCase()) return null;
   return `${f.label}: this batch was issued to line ${line.code}, not ${item.code}. Clear and record line ${line.code}.`;
 }
 
@@ -337,6 +346,10 @@ async function readValues(app: FastifyInstance, tx: Tx, doc: MasterDoc, key: Ste
       if (unclear) { problems.push(unclear); continue; }
       out[name] = { itemId: item.itemId, code: item.code, name: item.name, version: item.version, type, room, area };
       pulled = await pullItem(app, block, f, item, batchNo, doc.header.productCode);
+      if ((f.kind === 'room' || block.packing) && typeof step.settings.ahu === 'string' && step.settings.ahu.trim()) {
+        const air = await pullAir(app, block, step.settings.ahu, now);
+        pulled = { ...pulled, values: { ...pulled.values, ...air.values }, sources: { ...pulled.sources, ...air.sources } };
+      }
     } else {
       const v = readValue(f, x, '');
       if (typeof v !== 'string') { problems.push((v as { error: string }).error); continue; }
@@ -369,6 +382,15 @@ async function readValues(app: FastifyInstance, tx: Tx, doc: MasterDoc, key: Ste
     if (LINK_OF[f.kind]) continue;
     // The tablets issued, read with the bulk batch above (a part issue, up to what is left).
     if (taken.has(name)) continue;
+    // Client review, 19 Dec 2026: a label's code is read by the server (server/scan.ts); what it finds is never typed.
+    if (f.scan) {
+      const read = await readScan(app, doc, key, f, String(x ?? ''), batchNo, openSteps(doc, events, now).steps);
+      if (read.problems.length) { problems.push(...read.problems); continue; }
+      Object.assign(out, read.values);
+      Object.assign(source, read.sources);
+      continue;
+    }
+    if (f.pulled && !handPlace(block, sources)) { problems.push(`${f.label} comes from ${block.fields.some((y) => y.scan) ? 'the code scanned' : 'LEAD with the machine or room'} and cannot be typed`); continue; }
     const setting = f.unit?.startsWith('$') ? step.settings[f.unit.slice(1)] : f.unit;
     // A QC result (readers round 2): picked from this batch's approved CoA in LIMS while it answers (a new pick replaces
     // an earlier one, as a correction); absent or down, typed by hand below, with a second-person check.
@@ -1060,13 +1082,38 @@ export function batchRoutes(app: FastifyInstance, sql: Sql) {
     return { link: r.state, batches };
   });
 
-  // TB-22: the batch record as a PDF: a complete copy with its values, calculations, changes, notes and signatures.
-  app.get<{ Params: { id: string } }>('/api/batches/:id/pdf', anyUser, async (req, reply) => {
+  // TB-22: the batch record as a PDF: a complete copy with its values, calculations, changes, notes and signatures. A
+  // packing record carries the whole batch record of the bulk batch, with one index (client review, 20 Dec 2026).
+  app.get<{ Params: { id: string }; Querystring: { view?: string } }>('/api/batches/:id/pdf', anyUser, async (req, reply) => {
     const id = parseId(req.params.id);
     const l = id === null ? null : await loadBatch(sql, id);
     if (!l) return reply.code(404).send({ error: 'not_found' });
-    const def = batchRecordDoc({ ...await recordInput(sql, l, app.master), deviationsRead: (await deviationsRead(app, l)).read, bulk: await bulkDeviations(app, l) }, req.user!.fullName, new Date(), app.demo);
-    return sendPdf(reply, `${l.doc.pack ? 'packing' : 'batch'}-record-${l.batch.batchNo}`, await render(def));
+    const { name, pdf } = await recordPdf(app, sql, l, req.user!.fullName);
+    // view=1: opened in the browser, so a link can name a page (#page=66).
+    return sendPdf(reply, name, Buffer.from(pdf), req.query.view === '1');
+  });
+
+  // The reports of the other products attached to the record (client review, 19 Dec 2026): the list, and each as its own PDF.
+  app.get<{ Params: { id: string } }>('/api/batches/:id/reports', anyUser, async (req, reply) => {
+    const id = parseId(req.params.id);
+    const l = id === null ? null : await loadBatch(sql, id);
+    if (!l) return reply.code(404).send({ error: 'not_found' });
+    return (await batchAnnexes(app, sql, l)).map(({ id: annex, kind, title, reference, source, url, asOf, verdict, problem, steps }) => ({ id: annex, kind, title, reference, source, url, asOf, verdict, problem, steps }));
+  });
+  app.get<{ Params: { id: string; annex: string } }>('/api/batches/:id/reports/:annex/pdf', anyUser, async (req, reply) => {
+    const id = parseId(req.params.id);
+    const l = id === null ? null : await loadBatch(sql, id);
+    const a = l && (await batchAnnexes(app, sql, l)).find((x) => x.id === req.params.annex);
+    if (!l || !a) return reply.code(404).send({ error: 'not_found' });
+    return sendPdf(reply, `${l.batch.batchNo}-${a.reference ?? a.title}`, await render(annexDoc(a, l, req.user!.fullName, app.demo)));
+  });
+
+  // The batch label and the codes of the areas its master names, for the scans at the line.
+  app.get<{ Params: { id: string } }>('/api/batches/:id/labels/pdf', anyUser, async (req, reply) => {
+    const id = parseId(req.params.id);
+    const l = id === null ? null : await loadBatch(sql, id);
+    if (!l) return reply.code(404).send({ error: 'not_found' });
+    return sendPdf(reply, `labels-${l.batch.batchNo}`, await render(batchLabelsDoc(l, await app.master.rooms())));
   });
 
   // Production approval, QC approval, release or rejection (each an e-signature), QA terminating a batch (a signed

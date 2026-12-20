@@ -1,3 +1,5 @@
+import type { RecordAi } from './ask.js';
+import { askRoutes } from './routes/ask.js';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { randomBytes } from 'node:crypto';
 import fastifyCookie from '@fastify/cookie';
@@ -31,6 +33,8 @@ export interface AppOptions {
   master: Master;
   // The optional links to Deviations, QMS, Logbook and MMS; absent by default.
   links?: Links;
+  // The address of another product of the installation, by its name (server/config.ts suiteUrl); none: no links.
+  suite?: (name: string) => string | undefined;
   logger?: boolean;
   webRoot?: string;
   // Secure flag on the session cookie; off only for plain-HTTP development.
@@ -41,6 +45,8 @@ export interface AppOptions {
   product?: Product;
   // A demo installation (TRUEBATCH_DEMO=1, server/demo.ts): the screens say DEMO and waits may be skipped.
   demo?: boolean;
+  // Answers questions about a record (server/ask.ts); absent: the screens do not offer it.
+  ai?: RecordAi;
   // A simulated plant (MEDHANTA_SIMULATED=1, server/demo.ts): the screens say its data is simulated.
   simulated?: boolean;
 }
@@ -51,8 +57,8 @@ const isPagePath = (url: string): boolean => {
   return !/\/\./.test(p) && !/\.[a-z0-9]*[a-z][a-z0-9]*$/i.test(p);
 };
 
-export async function buildApp({ sql, signOn: core, master, links = noLinks(), proofKey = randomBytes(32), logger = false, webRoot, cookieSecure = true, product = TABLETS,
-  batchPrefix = product.batchPrefix, demo = false, simulated = false }: AppOptions): Promise<FastifyInstance> {
+export async function buildApp({ sql, signOn: core, master, links = noLinks(), suite = () => undefined, proofKey = randomBytes(32), logger = false, webRoot, cookieSecure = true, product = TABLETS,
+  batchPrefix = product.batchPrefix, demo = false, simulated = false, ai }: AppOptions): Promise<FastifyInstance> {
   const app = Fastify({ logger, trustProxy: true });
   const signOn = productSignOn(core, product);
   app.decorate('product', product);
@@ -60,9 +66,11 @@ export async function buildApp({ sql, signOn: core, master, links = noLinks(), p
   app.decorate('proofKey', proofKey);
   app.decorate('master', master);
   app.decorate('links', links);
+  app.decorate('suite', suite);
   app.decorate('batchPrefix', batchPrefix);
   app.decorate('demo', demo);
   app.decorate('simulated', simulated);
+  app.decorate('ai', ai);
   // A cut master-data link stops the feature with one message (platform D-02, PL-08); an unknown or inactive item is
   // refused at write time (PL-08).
   app.setErrorHandler((err, _req, reply) => {
@@ -98,6 +106,7 @@ export async function buildApp({ sql, signOn: core, master, links = noLinks(), p
   masterDataRoutes(app);
   masterRoutes(app, sql);
   batchRoutes(app, sql);
+  askRoutes(app, sql);
   demoRoutes(app, sql);
 
   // In production the built web UI is served from the same process.
@@ -118,6 +127,8 @@ declare module 'fastify' {
     proofKey: Buffer;
     master: Master;
     links: Links;
+    suite: (name: string) => string | undefined;
     product: Product;
+    ai: RecordAi | undefined;
   }
 }

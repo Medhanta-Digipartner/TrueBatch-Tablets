@@ -1,3 +1,4 @@
+import { PACK_AFTER_CHECKS, PACK_LINE_CHECKS } from '../shared/blocks/pack-control.js';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { connect } from '../server/db.js';
 import { PACKING_APP_ROLE } from '../packing/migrate.js';
@@ -188,7 +189,7 @@ test('TB-P2 packing journey: packing master from the skeleton, approved; a packi
   const line = { line: 'ln-1', ...labels };
   await run('0.1.1.1', { ...lot('FOIL-1'), issued: '1250', matches: 'yes' });
   await run('0.1.2.1', { ...lot('CTN-1'), issued: '1000', matches: 'yes' });
-  await run('1.1.0.1', { ...line, ...yes('noPrevious', 'coderCleared', 'rejectsEmpty', 'clean'), cleanedOn: '2026-11-15 07:00', cleanedBy: 'CLEANER ONE' });
+  await run('1.1.0.1', { ...line, ...yes(...PACK_LINE_CHECKS), cleanedOn: '2026-11-15 07:00', cleanedBy: 'CLEANER ONE' });
   await run('1.1.1.1', yes('components', 'changeParts', 'coderSet', 'specimens'));
   await run('1.1.2.1', { printedBatch: 'TB260001', printedMfg: '11/2026', printedExpiry: '10/2028', printedMrp: 'Rs. 125.00', ...yes('legible', 'packingDone') });
   await run('1.1.3.1', { sealTemp: '175', ...yes('pockets', 'seal', 'packingDone') });

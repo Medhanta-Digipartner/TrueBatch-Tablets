@@ -37,9 +37,9 @@ const perTablet = (label: string, what: string) => `${label} is a weight per tab
 describe('not a batch quantity (notBatch)', () => {
   it('is set on the coats\' core weight and the reconciliations\' mean tablet weight (per tablet), and the drying tolerance', () => {
     const marked = BLOCKS.flatMap((b) => b.settings.filter((s) => s.notBatch).map((s) => `${b.id}.${s.name}: ${s.notBatch}`)).sort();
-    expect(marked).toEqual(['coat.coreWeight: tablet', 'compress.tabletDiameter: tolerance', 'compress.wallThickness: tolerance', 'drug-layering.drugInSuspension: tolerance',
+    expect(marked).toEqual(['coat.coreWeight: tablet', 'compress.tabletDiameter: tolerance', 'compress.tabletDiameter: tolerance', 'compress.wallThickness: tolerance', 'compress.wallThickness: tolerance', 'drug-layering.drugInSuspension: tolerance',
       'dry-constant.maxChange: tolerance', 'finished-goods.meanWeight: tablet', 'hot-melt-extrusion.maxScrewSpeed: tolerance', 'hot-melt-extrusion.motorPower: tolerance',
-      'mix-to-target.target: tolerance', 'roller-compact.trueDensity: tolerance', 'spray-coat.coreWeight: tablet', 'sugar-coat.coreWeight: tablet', 'tablet-reconciliation.meanWeight: tablet']);
+      'mix-to-target.target: tolerance', 'roller-compact.trueDensity: tolerance', 'spray-coat.coreWeight: tablet', 'spray-coat.coreWeight: tablet', 'sugar-coat.coreWeight: tablet', 'tablet-reconciliation.meanWeight: tablet']);
     for (const b of BLOCKS) expect(blockProblems(b)).toEqual([]);
   });
 
@@ -158,7 +158,8 @@ describe('a repeat-until step whose stop check can never pass', () => {
   });
 
   it('no C1 of the blocks as shipped has an optional value or limit, so the rule guards new blocks only (round 37b)', () => {
-    const optionalC1 = BLOCKS.flatMap((b) => b.calcs.filter((c) => c.template === 'C1').flatMap((c) => {
+    // The room conditions of a line clearance are read only where the master limits them; nothing is repeated until they pass.
+    const optionalC1 = BLOCKS.filter((b) => b.gmp !== 'line-clearance' && b.id !== 'pack-clearance').flatMap((b) => b.calcs.filter((c) => c.template === 'C1').flatMap((c) => {
       const a = c.args as { value?: unknown; limit?: unknown };
       return [...JSON.stringify({ value: a.value, limit: a.limit }).matchAll(/"\$([a-zA-Z0-9]+)\?"/g)].map(([, n]) => `${b.id}.${c.name}.${n}`);
     }));

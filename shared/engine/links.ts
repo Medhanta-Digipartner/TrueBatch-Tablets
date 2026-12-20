@@ -8,17 +8,18 @@ import type { BlockField } from '../blocks/format.js';
 // truebatch: TrueBatch Tablets' published bulk batches, read by TrueBatch Tablets Packing. recruitment: the people's
 // training (training.ts), read when a person signs a step that names one. lims: QC's CoAs and results (lims.ts).
 // operations (fix 1121 B5): Operations' live scoring of a running batch, shown for information only, never a GMP check.
-export const PROVIDERS = ['deviations', 'qms', 'logbook', 'mms', 'truebatch', 'recruitment', 'lims', 'operations'] as const;
+export const PROVIDERS = ['deviations', 'qms', 'logbook', 'mms', 'truebatch', 'recruitment', 'lims', 'operations', 'historian'] as const;
 export type Provider = (typeof PROVIDERS)[number];
 export type LinkState = 'absent' | 'down' | 'ok';
-export const PROVIDER_NAME: Record<Provider, string> = { deviations: 'DIVE', qms: 'ASSURE', logbook: 'LEAD', mms: 'MMS', truebatch: 'TrueBatch Tablets', recruitment: 'TIDE', lims: 'QLIMS', operations: 'RISE' };
+// scan: a label's code read at the line (scan.ts).
+export const PROVIDER_NAME: Record<Provider | 'scan', string> = { scan: 'the label code', deviations: 'DIVE', qms: 'ASSURE', logbook: 'LEAD', mms: 'MMS', truebatch: 'TrueBatch Tablets', recruitment: 'TIDE', lims: 'QLIMS', operations: 'RISE', historian: 'Historian' };
 
 /**
  * Pulled through a link (with what was read, PL-07), or typed by hand while the link was absent or down. Round 43: or
  * typed by hand because the step has no LIMS lab request of its own (state 'no_request': an in-process field of a step
  * started before round 42, when steps opened no request); it is checked and listed exactly as a link down.
  */
-export type Source = { from: 'hand'; link: Provider; state: 'absent' | 'down' | 'no_request' } | { from: Provider; asOf: string | null; shown: string;
+export type Source = { from: 'hand'; link: Provider; state: 'absent' | 'down' | 'no_request' } | { from: Provider | 'scan'; asOf: string | null; shown: string;
   // Round 43: a LIMS in-process pick: the result picked and the lab request it was sampled for (lab_request_v1 counts
   // the request as done; another round of the step may not pick the same result).
   ref?: string; request?: string };

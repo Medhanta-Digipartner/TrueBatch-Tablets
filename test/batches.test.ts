@@ -1,7 +1,9 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Content, TDocumentDefinitions } from 'pdfmake/interfaces.js';
 import { batchRecordDoc } from '../server/batch-record.js';
 import { recordLate } from '../server/late.js';
+import { copyRecords, FORM } from '../server/record-copy.js';
 import { loadBatch, recordInput } from '../server/routes/batches.js';
 import { call, freshApp, handLabels, login, proofFor, seedUser, type TestApp } from './helpers.js';
 import { small, tablet } from './engine-fixture.js';
@@ -292,16 +294,16 @@ describe('walking a stage', () => {
     expect(text).toMatch(/^TrueBatch Tablets · Batch record TB\d{6} · PRD-001 Examplol 100 mg film-coated tablets/);
     expect(text).toContain('Status | In production');
     expect(text).toContain('Changed values | marked CHANGED');
-    expect(text).toContain('Tare weight: 0.849 kg  CHANGED');
+    expect(text).toContain('Tare weight | 0.849 kg  CHANGED');
     expect(text).toMatch(/was ~0\.850 kg~ · reason: Tare misread · ASHA, \d+ \w+ 2026, \d\d:\d\d IST/);
-    // A figure leads, its worked line follows (17 Nov 2026 run, F30): one verdict, on its own line.
-    expect(text).toContain('Net weight: 10.151 kg\n11.000 kg − 0.849 kg = 10.151 kg');
+    // A figure leads, its worked line follows (Tablets 17 Nov 2026 run, F30): one verdict, on its own line.
+    expect(text).toContain('Net weight | 10.151 kg |  | —\n11.000 kg − 0.849 kg = 10.151 kg');
     // The label questions typed by hand by their labels, never their names.
-    expect(text).toContain('Balance: the calibration label is in date: yes');
+    expect(text).toContain('Balance: the calibration label is in date | yes');
     expect(text).not.toMatch(/\b(?:balance|lot|machine|room)\.[a-zA-Z]/);
-    expect(text).toContain('(limit ± 0.5 %)');
+    expect(text).toMatch(/Net against target \| -1\.0 % \| ± 0\.5 % \| FAIL: out of limits/);
     // Machines and rooms by code and name, without master data's version.
-    expect(text).toContain('Balance: BAL-01 · Balance 60 kg');
+    expect(text).toContain('Balance | BAL-01 · Balance 60 kg');
     expect(text).not.toMatch(/ \(v\d+\)/);
     expect(text).not.toContain('within limits\nPASS');
     expect(text).toContain('FAIL: out of limits');
@@ -369,7 +371,7 @@ describe('a value recorded out of limits changes only with a reason, and the fir
     const r = (await as('meera', 'GET', `/api/batches/${id}/review`)).json() as { corrections: unknown[] };
     expect(r.corrections).toEqual([expect.objectContaining({ step: '0.1.0.1', field: 'gross', reason: 'Gross read from the wrong balance display', personName: 'ASHA', outOfLimits: [expect.stringMatching(/OUT OF LIMITS/)] })]);
     const text = await recordText(id);
-    expect(text).toContain('Gross weight: 1.351 kg  CHANGED');
+    expect(text).toContain('Gross weight | 1.351 kg  CHANGED');
     expect(text).toMatch(/was ~1\.500 kg~ · OUT OF LIMITS then \(.*\), changed before signing · reason: Gross read from the wrong balance display · ASHA/);
   });
 
@@ -475,6 +477,22 @@ describe('production approval, QC approval and QA release', () => {
     expect(r.signatures.map((x) => `${x.meaning} ${x.printedName}`)).toEqual(['issued ISSUER', 'performed ASHA', 'performed ASHA', 'verified RAVI', 'production_approved SAM', 'qc_approved QUINN', 'exception_closed DINA', 'released MEERA']);
   });
 
+  it('TB-P10 the record of a released batch is kept once and published for the packing record; a copy cannot be changed', async () => {
+    const no = (await t.owner<{ batch_no: string }[]>`select batch_no from batches where id = ${id}`)[0]!.batch_no;
+    expect(await copyRecords(t.app, t.sql, 50)).toContain(no);
+    expect(await copyRecords(t.app, t.sql, 50)).not.toContain(no);
+    // A copy in an earlier form of the record: one new copy, the old one stays.
+    await t.owner.unsafe('alter table record_copies disable trigger record_copies_insert_only; update record_copies set form = 1; alter table record_copies enable trigger record_copies_insert_only');
+    expect(await copyRecords(t.app, t.sql, 50)).toContain(no);
+    expect(await copyRecords(t.app, t.sql, 50)).not.toContain(no);
+    expect((await t.owner`select form from record_copies where batch_id = ${id} order by id`).map((x) => x.form)).toEqual([1, FORM]);
+    const [c] = await t.owner.unsafe<{ contents: { title: string; id: string }[]; sha256: string; pdf: Buffer }[]>(`select contents, sha256, pdf from ${t.schema}_report.batch_record_v1 where batch_number = $1`, [no]);
+    expect(c!.contents.map((x) => x.title)).toEqual(expect.arrayContaining(['Signatures', 'Release decision']));
+    expect(createHash('sha256').update(c!.pdf).digest('hex')).toBe(c!.sha256);
+    expect(c!.pdf.subarray(0, 5).toString()).toBe('%PDF-');
+    await expect(t.owner`update record_copies set sha256 = 'x'`).rejects.toThrow();
+  });
+
   it('TB-22 the batch record PDF is produced, with the QC report, the release decision and every signature with its meaning', async () => {
     const res = await as('viewer', 'GET', `/api/batches/${id}/pdf`);
     expect(res.statusCode).toBe(200);
@@ -495,7 +513,7 @@ describe('production approval, QC approval and QA release', () => {
 
   it('TB-05 every step and batch action is in TrueBatch\'s own audit trail', async () => {
     const rows = await t.owner<{ action: string }[]>`select distinct action from audit_log where object_type = 'batch' and object_id = ${String(id)} order by action`;
-    expect(rows.map((r) => r.action)).toEqual(['batch.deviation_closed', 'batch.exception_closed', 'batch.issued', 'batch.production_approved', 'batch.qc_approved', 'batch.released', 'batch.stage_closed', 'signature.failed', 'signed.issued',
+    expect(rows.map((r) => r.action)).toEqual(['batch.deviation_closed', 'batch.exception_closed', 'batch.issued', 'batch.production_approved', 'batch.qc_approved', 'batch.record_copied', 'batch.released', 'batch.stage_closed', 'signature.failed', 'signed.issued',
       'step.checked', 'step.done', 'step.note', 'step.started', 'step.value']);
   });
 
@@ -614,7 +632,7 @@ describe('QA terminates a batch that cannot be finished (owner, 16 Nov 2026)', (
     expect((await full()).batch.status).toBe('in production');
     // In production the record says what is still to come.
     const live = await recordText(id);
-    for (const t of ['not weighed yet · 2.1 Weigh a material: Examplol', '1.2 Mix for a time\nin progress |', '2.1 Weigh a material: Examplol\nnot started |']) expect(live).toContain(t);
+    for (const t of ['not weighed yet · 2.1 Weigh a material: Examplol', '1.2 Mix for a time |  | In progress', '2.1 Weigh a material: Examplol |  | Not started']) expect(live).toContain(t);
   });
 
   it('TB-21 terminate frees the uses: a signed rejection; equipment_use_v1 ends every open use then, batch_fact_v1 says REJECTED', async () => {
@@ -653,8 +671,8 @@ describe('QA terminates a batch that cannot be finished (owner, 16 Nov 2026)', (
     expect(text.match(/Terminated by MEERA at \d{1,2} \w{3} 20\d\d, \d\d:\d\d IST: The stirrer broke down; the binder cannot be made/g)).toHaveLength(2);
     expect(text).toContain('Rejected | MEERA');
     // Nothing it never did reads as still to come (owner, 16 Nov 2026).
-    for (const t of ['not weighed (terminated) · 2.1 Weigh a material: Examplol', '1.2 Mix for a time\nterminated, not finished |', '2.1 Weigh a material: Examplol\nterminated, not started |']) expect(text).toContain(t);
-    expect(text).not.toMatch(/\byet\b|\nnot started|\nin progress/);
+    for (const t of ['not weighed (terminated) · 2.1 Weigh a material: Examplol', '1.2 Mix for a time |  | Terminated, not finished', '2.1 Weigh a material: Examplol |  | Terminated, not started']) expect(text).toContain(t);
+    expect(text).not.toMatch(/\byet\b|\| Not started|\| In progress|so far/);
     const r = (await as('viewer', 'GET', `/api/batches/${id}/review`)).json() as { status: string; batchEvents: { kind: string; payload: object; personName: string }[] };
     expect(r).toMatchObject({ status: 'rejected', batchEvents: [{ kind: 'rejected', payload: { terminated: true }, personName: 'MEERA' }] });
   });

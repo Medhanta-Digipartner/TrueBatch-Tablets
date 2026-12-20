@@ -204,8 +204,14 @@ export function outOfLimitsChange(doc: MasterDoc, v: Pick<StepView, 'key' | 'val
   return { fields, out: out.map(([n, r]) => text(n, r)), now, within: !!after && out.every(([n]) => after[n] !== undefined && !failed(after[n]!)) };
 }
 /** A "not yet" worked line in plain words: the stop check is not reached yet and the rounds go on (a terminated batch: they do not). */
-export const notYetText = (shown: string, terminated = false) => shown.replace(/:\s*OUT OF LIMITS(?: \([^)]*\))?/g, terminated ? ': not reached (terminated)' : ': not reached yet')
-  .replace(/:\s*FAIL\b/g, terminated ? ': not reached (terminated)' : ': not yet');
+export const notYetText = (shown: string, terminated = false, followed = false) => {
+  // A round that another followed (a record read afterwards): said in the past, not as an open step.
+  const again = terminated ? 'not reached (terminated)' : followed ? 'not reached in this round; the next round followed' : 'not reached yet';
+  return shown.replace(/:\s*OUT OF LIMITS(?: \([^)]*\))?/g, `: ${again}`).replace(/:\s*FAIL\b/g, `: ${terminated ? 'not reached (terminated)' : followed ? 'not reached in this round; the next round followed' : 'not yet'}`);
+};
+/** A later round of the step was started: this round's stop check not being reached is history. */
+export const followedBy = (v: { key: StepKey }, all: readonly { key: StepKey; state?: string }[]) =>
+  all.some((o) => o.key.stage === v.key.stage && o.key.sub === v.key.sub && o.key.step === v.key.step && o.key.round > v.key.round && o.state !== 'waiting' && o.state !== 'open');
 /** A round of a terminated batch whose stop check is "not reached (terminated)": only the last round of its step. An earlier round was followed by another: its rounds went on. */
 // A later round counts only if it was started: a next round that never started (waiting or open) does not mean the rounds went on.
 export const cutShort = (terminated: unknown, v: { key: StepKey }, all: readonly { key: StepKey; state?: string }[]) =>
@@ -291,8 +297,12 @@ export function openSteps(doc: MasterDoc, events: readonly StepEvent[], now: Dat
     let closed = true;
     for (let sub = 1; sub <= (s.kind === 'sub-batch' ? s.count ?? 1 : 1); sub++) {
       let gate: string | null = why[0] ?? null;
+      let running: string | null = null;
       s.steps.forEach((st, ti) => {
         let last: StepView;
+        // 20 Dec 2026: the checks alongside a packing line run beside each other; a step after them that is not one of them
+        // (the sensors challenged again at the end) opens only when the line has finished.
+        if (running && gate === null && !findBlock(st.block)?.periodic?.alongside) gate = running;
         for (let round = 1; ; round++) {
           const key = { stage: si, sub, step: ti, round };
           const evs = byKey.get(keyId(key)) ?? [];
@@ -324,6 +334,7 @@ export function openSteps(doc: MasterDoc, events: readonly StepEvent[], now: Dat
         // A periodic check that runs alongside (packing): what follows opens once its first round is done.
         const first = findBlock(st.block)?.periodic?.alongside ? steps.find((x) => x.id === keyId({ stage: si, sub, step: ti, round: 1 })) : undefined;
         gate = first ? (finished(first, st.waitForCheck) ? null : `Waits for the first check of “${stepTitle(doc, st)}”`) : after(doc, st, last!, st.waitForCheck);
+        if (first && findBlock(st.block)?.packing && after(doc, st, last!, st.waitForCheck) !== null) running ??= `Waits for the end of “${stepTitle(doc, st)}”`;
         if (after(doc, st, last!, true) !== null) closed = false;
         // Owner 30 Nov 2026: every room's line clearance (each round) is finished and checked before the stage closes.
         if (st.block.id === ROOM_CLEARANCE && steps.some((x) => x.key.stage === si && x.key.sub === sub && x.key.step === ti && after(doc, st, x, true) !== null)) closed = false;

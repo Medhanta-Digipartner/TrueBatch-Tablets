@@ -53,6 +53,10 @@ name the packing rule; the tests of the shared rules cover the packing record th
 | TB-P7 | One active packing order per line; the line is named on the record, with the product and batch | US 211.130(a); EU C5 5.49, 5.51; IN SCHM 18.5.1, 18.5.3 | `test/packing-api.test.ts` |
 | TB-P8 | The expiry is worked out from the approved shelf life and the bulk's date of manufacture, never typed | US 211.137; EU C4 4.16; IN SCHM 17.3.1.2 | `test/packing.test.ts`, `test/links.test.ts` (`batch_fact_v1.manufactured_on`: the date the first step started), `test/packing-api.test.ts` (read from it; a typed date in the future refused; the shelf life from master data, B1) |
 | TB-P9 | Label data per destination (India domestic: dates and MRP); the coding check compares the printed data with the batch record | IN SCHM 17.3.1.2; US 211.137 (expiry) | `test/packing.test.ts` |
+| TB-P10 | The packing record download carries the whole batch record of the bulk batch, with one index; the copy of a released batch record is never changed | EU C4 4.21; US 211.188 | `test/full-record.test.ts`, `test/packing-api.test.ts`, `test/batches.test.ts` |
+| TB-P11 | Every deviation of the batch is attached to the record with its investigation, decision, CAPAs and signatures | EU C4 4.20(k), 4.21(k); US 211.192 | `test/packing-api.test.ts` |
+| TB-P12 | Every LEAD logbook entry of the areas and machines used (cleaning with its checklist, maintenance, breakdown, notes) is attached, from the end of the batch before to the end of this one | EU C4 4.31; US 211.182, 211.188(b)(2) | `test/pack-control.test.ts` |
+| TB-P13 | Questions about a record (only where the installation has an AI key): answered from that record only, each answer with the pages it stands on, checked by the server; every question and answer in the audit trail; nothing is written to the batch, signed or decided | EU Annex 11 §9, §17; US 11.10(e) | `test/ask.test.ts` |
 
 ## Notes: safety rules built into the calculation templates
 

@@ -115,6 +115,18 @@
 .fl input.text { font-size: 1.15rem; min-height: 56px; border-radius: 10px; max-width: 420px; width: 100%; }
 .saved { color: var(--ok); font-size: .84rem; font-weight: 600; }
 .saving { color: var(--muted); font-size: .84rem; }
+/* Facts pulled from LEAD or MMS: label over value, two or three across, on the warm tint. */
+.fl-facts { background: #fff3ea; border: 1px solid #f3d9c6; border-left: 3px solid var(--brand); border-radius: 8px; padding: 12px 14px; margin: 10px 0; }
+.fl-facts > .lbl { font-size: .9rem; }
+.fl-facts dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px 16px; margin: 0; }
+.fl-facts dt { font-size: .82rem; color: #6b5a50; }
+.fl-facts dd { margin: 2px 0 0; font-weight: 650; }
+/* A yes/no point is one row of a checklist: the point left, the answer right (a phone stacks them). */
+.fl-check { grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 16px; padding: 8px 0; }
+.fl-check > .lbl { font-weight: 600; }
+.fl-check > .field-error { grid-column: 1 / -1; }
+.fl-check > .toggle button { min-width: 76px; min-height: 48px; }
+@media (max-width: 520px) { .fl-check { grid-template-columns: 1fr; } }
 .toggle { display: flex; flex-wrap: wrap; gap: 10px; }
 .toggle button { min-width: 120px; min-height: 56px; font-size: 1.05rem; font-weight: 600; border-radius: 10px; }
 .toggle button.on { background: var(--brand); border-color: var(--brand); color: #fff; }
@@ -201,3 +213,30 @@
 .all-filter { display: flex; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
 .all-filter input, .all-filter select { min-width: 0; max-width: 100%; flex: 1 1 180px; }
 .pending-what strong, .pending-what small { overflow-wrap: anywhere; }
+
+/* Client review, 19 Dec 2026: critical parameters, scanned codes and the reports attached to the record. */
+.cpp { display: inline-block; margin-left: 8px; padding: 0 7px; border-radius: 4px; background: #B8300C; color: #fff; font-size: .72rem; font-weight: 700; letter-spacing: .03em; vertical-align: 2px; }
+.scan { display: grid; gap: 8px; }
+.scan textarea { width: 100%; font: inherit; font-family: ui-monospace, monospace; font-size: .95rem; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; resize: vertical; background: transparent; color: inherit; }
+.scan-foot { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+.reports { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.reports li { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 10px 12px; border: 1px solid var(--line); border-left: 4px solid #F7941D; border-radius: 8px; }
+.reports li.bad { border-left-color: var(--bad); }
+.reports li > span:first-child { flex: 1 1 260px; }
+.reports li small { display: block; color: var(--muted); }
+
+/* Questions about the record (Ask.tsx) */
+.ask-row { display: flex; gap: 10px; }
+.ask-row input { flex: 1; min-width: 0; min-height: 48px; padding: 0 14px; font: inherit; border: 1px solid #cdbfb6; border-radius: 10px; background: #fff; color: #2b2320; }
+.ask-ideas { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.ask-ideas button { font: inherit; font-size: 0.88rem; min-height: 40px; padding: 6px 12px; border: 1px solid #f3c9b0; border-radius: 20px; background: #fff3ea; color: #8f2a0a; cursor: pointer; }
+.ask-ideas button:disabled { opacity: 0.6; cursor: default; }
+.ask-wait { margin: 14px 0 0; padding: 12px 14px; border-radius: 10px; background: #fff3ea; color: #5a2b16; }
+.ask-wait b { display: block; }
+.ask-a { margin-top: 14px; padding: 14px 16px; border: 1px solid #ecdcd1; border-left: 4px solid #b8300c; border-radius: 10px; background: #fff; }
+.ask-a h3 { margin: 0 0 6px; font-size: 1rem; color: #8f2a0a; }
+.ask-text { margin: 0; white-space: pre-line; line-height: 1.5; }
+.ask-a ul { margin: 10px 0 8px; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 0.9rem; }
+.ask-a li a { font-weight: 650; color: #b8300c; }
+.ask-a small { color: #5f5f5f; }
+@media (max-width: 560px) { .ask-row { flex-direction: column; } }

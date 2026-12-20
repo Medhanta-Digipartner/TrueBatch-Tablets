@@ -37,6 +37,14 @@ export const fieldSchema = z.object({
   // choice: the fixed list.
   options: z.array(z.string().min(1)).optional(),
   optional: z.boolean().optional(),
+  // A critical process parameter (owner, 19 Dec 2026): marked so on screen and in the batch record, and listed there.
+  cpp: z.boolean().optional(),
+  // text: read from a label's code with a scanner (or typed from under the code): never kept as typed only, the server
+  // reads what the code says and refuses another batch, product, material, lot or area (server/scan.ts). Packing: 'bulk'
+  // the batch label on the filled units, 'issued' the issue label of a packing material.
+  scan: z.enum(['material', 'batch', 'room', 'bulk', 'issued']).optional(),
+  // Comes only from a link while it answers (the cleaning facts of a machine or room): never asked for then.
+  pulled: z.boolean().optional(),
   // text: a calendar date, picked from a date picker and kept as YYYY-MM-DD; shown as "31 Oct 2029".
   date: z.boolean().optional(),
   // machine: words of master data's type it takes (any of them, without case), e.g. ["balance"]; none: any type. A type
@@ -72,6 +80,8 @@ export const fieldSchema = z.object({
 }).strict();
 // A packing line: master data's blister and strip packers, forming machines and bottle lines' tablet counters.
 export const PACKING_LINE = ['blister', 'strip pack', 'forming', 'tablet counter', 'packing line'];
+// Any machine of a packing line (the cartoner after the blister machine): each is cleared before its own stage.
+export const LINE_OR_MACHINE = [...PACKING_LINE, 'carton', 'check weigh', 'case packer', 'bundling', 'capper', 'coder', 'label'];
 
 export const SETTING_KINDS = ['quantity', 'limit', 'number', 'text', 'material'] as const;
 export const settingSchema = z.object({
@@ -97,6 +107,8 @@ export const calcSchema = z.object({
   name,
   label: z.string().min(1),
   template: z.string(),
+  // A critical process parameter's check (owner, 19 Dec 2026).
+  cpp: z.boolean().optional(),
   args: z.record(z.string(), z.unknown()),
 }).strict();
 
@@ -127,6 +139,21 @@ export const blockSchema = z.object({
   // The name of a step that names a material, "{material}" its name and code: "Issue {material}".
   title: z.string().regex(/\{material\}/).optional(),
 }).strict();
+
+/**
+ * The master's written settings of a step, as the person and the auditor read them: the recipe and its set points, the
+ * acid and the alkali, the sensor and its fault (client review, 20 Dec 2026). Not a unit's name, and not a text that
+ * already is a field's label.
+ */
+export function masterTexts(block: Pick<Block, 'settings' | 'fields'>, settings: Readonly<Record<string, unknown>>): [label: string, text: string][] {
+  return block.settings.flatMap((s): [string, string][] => {
+    const v = settings[s.name];
+    const hidden = s.kind !== 'text' || /^unit\d*$|Unit$/.test(s.name) || block.fields.some((f) => f.labelFrom === s.name);
+    // A hint for the author of the master, in brackets after the label, is not for the reader.
+    const label = s.label.replace(/\s*\((shown in the record|membrane,[^)]*|its code[^)]*|e\.g\.[^)]*|moist heat:.*)\)$/, '').trim();
+    return hidden || typeof v !== 'string' || !v.trim() ? [] : [[label, v.trim()]];
+  });
+}
 
 export type BlockField = z.infer<typeof fieldSchema>;
 /** A2: the block's fields with the labels the master step gives them (labelFrom). */

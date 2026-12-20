@@ -212,24 +212,25 @@ describe('the review list for QA', () => {
     const events = [ev('started', '0.1.0.1'), reading('0.1.0.1', { readingCheck: notPassed }), ev('done', '0.1.0.1'), ev('started', '0.1.0.2'), reading('0.1.0.2', { readingCheck: notPassed })];
     const { steps } = openSteps(d, events, at(1000));
     expect(steps.map((v) => [v.id, v.notYet, cutShort(true, v, steps), cutShort(false, v, steps)])).toEqual([['0.1.0.1', 'readingCheck', false, false], ['0.1.0.2', 'readingCheck', true, false]]);
-    const record = (batchEvents: BatchEvent[]) => pdfJson(batchRecordDoc({ batch: { id: 1, batchNo: 'TB260099', masterVersionId: 1, issuedBy: 1, issuedAt: at(0) }, doc: d,
-      events: events.map((e) => ({ ...e, personName: 'RAMESH' })), batchEvents: batchEvents.map((b) => ({ ...b, personName: 'MEERA' })), now: at(1000), versionNo: 1, issuedByName: 'SUPER', signatures: [] }, 'QA'));
-    const ended = record([be('rejected', { terminated: true, reason: 'The dryer broke down' })]);
-    // The worked line says the reading; the verdict line under it says once whether the rounds go on (pre-demo sweep).
-    expect(ended.match(/the rounds go on/g)).toHaveLength(1);
-    expect(ended.match(/NOT YET: the rounds go on/g)).toHaveLength(1);
-    expect(ended.match(/not reached \(terminated\)/g)).toBeNull();
-    expect(ended.match(/NOT REACHED: terminated/g)).toHaveLength(1);
-    expect(ended.indexOf('NOT YET: the rounds go on')).toBeLessThan(ended.indexOf('NOT REACHED: terminated'));
-    // In production both rounds read as before.
-    const live = record([]);
-    expect(live.match(/NOT YET: the rounds go on/g)).toHaveLength(2);
-    expect(live).not.toContain('terminated');
     // Round 2 signed done without passing, round 3 opened but never started, then terminated: round 2 was cut short.
     const events3 = [...events, ev('done', '0.1.0.2')];
     const { steps: steps3 } = openSteps(d, events3, at(1000));
     const r3 = steps3.find((v) => v.id === '0.1.0.3');
     expect(r3 && ['waiting', 'open'].includes(r3.state)).toBe(true);
     expect(steps3.filter((v) => v.id !== '0.1.0.3').map((v) => [v.id, cutShort(true, v, steps3)])).toEqual([['0.1.0.1', false], ['0.1.0.2', true]]);
+    const record = (batchEvents: BatchEvent[]) => pdfJson(batchRecordDoc({ batch: { id: 1, batchNo: 'TB260099', masterVersionId: 1, issuedBy: 1, issuedAt: at(0) }, doc: d,
+      events: events.map((e) => ({ ...e, personName: 'RAMESH' })), batchEvents: batchEvents.map((b) => ({ ...b, personName: 'MEERA' })), now: at(1000), versionNo: 1, issuedByName: 'SUPER', signatures: [] }, 'QA'));
+    const ended = record([be('rejected', { terminated: true, reason: 'The filling line broke down' })]);
+    // The worked line stands in both rounds; the verdict beside it says why it did not pass, once per round.
+    expect(ended.match(/"pH = 9"/g)).toHaveLength(2);
+    expect(ended.match(/NOT REACHED IN THIS ROUND: the next round followed/g)).toHaveLength(1);
+    expect(ended).not.toContain('NOT YET: the rounds go on');
+    expect(ended.match(/NOT REACHED: terminated/g)).toHaveLength(1);
+    expect(ended.indexOf('the next round followed')).toBeLessThan(ended.indexOf('NOT REACHED: terminated'));
+    // In production the open round goes on; the round another followed reads as history (fix 1128).
+    const live = record([]);
+    expect(live.match(/NOT YET: the rounds go on/g)).toHaveLength(1);
+    expect(live.match(/NOT REACHED IN THIS ROUND: the next round followed/g)).toHaveLength(1);
+    expect(live).not.toContain('terminated');
   });
 });

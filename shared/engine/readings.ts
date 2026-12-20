@@ -42,5 +42,8 @@ function limitOf(b: Block, field: string): Pick<ReadingParameter, 'limitSetting'
 
 /** Every number field of the blocks a tablet master may use, in block order. */
 export function readingParameters(): ReadingParameter[] {
-  return blocksFor(false).flatMap((b) => b.fields.filter((f) => f.kind === 'number').map((f) => ({ block: b.id, field: f.name, label: f.label, ...limitOf(b, f.name) })));
+  // One row per block and field: a block with several versions gives its field once, as its latest version has it.
+  const out = new Map<string, ReadingParameter>();
+  for (const b of blocksFor(false)) for (const f of b.fields.filter((x) => x.kind === 'number')) out.set(`${b.id}/${f.name}`, { block: b.id, field: f.name, label: f.label, ...limitOf(b, f.name) });
+  return [...out.values()];
 }

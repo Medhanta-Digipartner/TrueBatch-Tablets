@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto';
 import { buildApp } from './app.js';
-import { linkUrls, loadConfig, siblingUrls } from './config.js';
+import { linkUrls, loadConfig, siblingUrls, suiteUrl } from './config.js';
 import { connect } from './db.js';
 import { oidcSignOn } from './signon.js';
 import { sqlMaster } from './master.js';
 import { scheduleLate } from './late.js';
+import { scheduleCopies } from './record-copy.js';
 import { links, TRUEBATCH_PRODUCTS } from './links.js';
+import { geminiAi } from './ask.js';
 import { isDemo, isSimulated } from './demo.js';
 import type { Product } from './product.js';
 import { PROVIDERS, type Provider } from '../shared/engine/links.js';
@@ -26,15 +28,19 @@ export async function start(product: Product, webRoot?: string) {
   // Loop round 3: the other TrueBatch products' live material use (counted when a lot is issued).
   const siblings = Object.entries(siblingUrls(process.env, product, Object.keys(TRUEBATCH_PRODUCTS))).map(([p, url]) => ({ product: p, sql: linked(url) }));
   const app = await buildApp({ sql, signOn, proofKey, master: sqlMaster(md), links: links(providers, {}, siblings), logger: true, cookieSecure: config.COOKIE_SECURE,
-    batchPrefix: config.BATCH_PREFIX, product, webRoot, demo: isDemo(), simulated: isSimulated() });
+    batchPrefix: config.BATCH_PREFIX, product, webRoot, demo: isDemo(), simulated: isSimulated(),
+    ai: config.GEMINI_API_KEY ? geminiAi({ apiKey: config.GEMINI_API_KEY, baseUrl: config.GEMINI_BASE_URL, models: config.RECORD_AI_MODELS, timeoutMs: config.RECORD_AI_TIMEOUT_MS }) : undefined, suite: suiteUrl(config.OIDC_ISSUER, config.OIDC_REDIRECT_URI) });
 
   await app.listen({ port: config.PORT, host: config.HOST });
   // A hold time or periodic check that ran over is recorded once (server/late.ts).
   const stopLate = scheduleLate(sql, (msg) => app.log.info(msg), undefined, app);
+  // The record of a released batch is kept as a PDF for the packing record (server/record-copy.ts).
+  const stopCopies = product.id === 'truebatch' ? scheduleCopies(app, sql, (msg) => app.log.info(msg)) : () => {};
 
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     process.on(signal, async () => {
       stopLate();
+      stopCopies();
       await app.close();
       await sql.end();
       await md.end();

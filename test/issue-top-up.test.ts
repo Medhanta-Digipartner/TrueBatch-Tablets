@@ -112,7 +112,7 @@ describe('P-17: an issue tops up from more released lots, FEFO', () => {
     // The printed record shows every lot with its part.
     const pdf = pdfJson(batchRecordDoc(await recordInput(t.sql, (await loadBatch(t.sql, first))!, t.app.master), 'QA'));
     expect(pdf).toContain('Lot CT-A: 600 nos + lot CT-C: 300 nos + lot CT-B: 600 nos = 1500 nos');
-    expect(pdf).toContain('Lots issued (top-up): Lot CT-A: 600 nos + lot CT-C: 300 nos + lot CT-B: 600 nos');
+    expect(pdf).toMatch(/"Lots issued \(top-up\)".{0,200}?"Lot CT-A: 600 nos \+ lot CT-C: 300 nos \+ lot CT-B: 600 nos"/);
   });
 
   it('the stock checks and the pick list count each lot for its part (a lot used only as a top-up too)', async () => {

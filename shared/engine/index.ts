@@ -10,3 +10,4 @@ export * from './plain.js';
 export * from './training.js';
 export * from './lims.js';
 export * from './rooms.js';
+export * as scan from './scan.js';

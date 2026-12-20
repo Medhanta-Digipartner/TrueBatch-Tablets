@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, ApiError, type Me } from '../api.js';
 import { SignDialog } from '../components/SignDialog.js';
 import {
-  blockOf, changed, go, groupedNumbers, headline, plainClock, plainLine, withoutVerdict, plainError, rawOf, sourceWords, stateLabel, stepLink, stepOf, stepTitle, timeLeft, tone, unitOf, useDispense, useLims, useLinked, useLinkedRead, useLogbookItems, valueText, words,
+  blockOf, changed, go, groupedNumbers, headline, plainClock, plainLine, withoutVerdict, plainError, rawOf, sourceWords, stateLabel, stillMissing, stepLink, stepOf, stepTitle, timeLeft, tone, unitOf, useDispense, useLims, useLinked, useLinkedRead, useLogbookItems, valueText, words,
   type BatchDetail, type DispenseRead, type Block, type Deviation, type ExceptionRow, type BlockField, type FloorEvent, type History, type PickItem, type Step, type StepRow, type Stored,
 } from '../api-floor.js';
 import { Alerts } from './BatchScreen.js';
@@ -10,6 +10,7 @@ import { deviationText, exceptionText } from '../../../shared/engine/release.js'
 import { FieldInput, type InProcessPicks, type QcPick } from './Fields.js';
 import { DemoSkip } from './DemoSkip.js';
 import { ReasonDialog } from './ReasonDialog.js';
+import { masterTexts } from '../../../shared/blocks/format.js';
 import { CERTIFICATE, fieldLabel, handEntered, LINK_OF } from '../../../shared/engine/links.js';
 import { answersField, inProcessFit, inProcessUnit, ipcCodes, labRequestId, sameUnit } from '../../../shared/engine/lims.js';
 import { askedFields, cutShort, limitedFields, notYetText } from '../../../shared/engine/batch.js';
@@ -50,7 +51,7 @@ function settingsText(doc: BatchDetail['master']['doc'], block: Block, st: Step,
       return [[s.label, r?.ok ? `${endOf(r)} of ${what}` : `${what}: worked out with the lot's certificate values`]];
     }
     if (m) return [[s.label, what!]];
-    if (typeof v === 'string') return v && s.kind !== 'text' ? [[s.label, v]] : [];
+    if (typeof v === 'string') return s.kind === 'text' ? masterTexts({ settings: [s], fields: block.fields }, st.settings) : v ? [[s.label, v]] : [];
     if (!v || !('unit' in v)) return [];
     const text = (l: { low?: string; high?: string; unit: string }) => { const u = l.unit ? ` ${l.unit}` : ''; return l.low && l.high ? `${l.low} to ${l.high}${u}` : l.high ? `not more than ${l.high}${u}` : `at least ${l.low}${u}`; };
     // A11: a limit in another unit than the reading (kPa, reading in mbar) is shown in the reading's unit too.
@@ -158,15 +159,18 @@ export function StepScreen({ me, d, blocks, row, now, reload }: { me: Me; d: Bat
   const [training, setTraining] = useState<TrainingRead | null>(null);
   const [trained, setTrained] = useState(false);
   const [askTraining, setAskTraining] = useState(0);
+  // Read as soon as the person may sign (display backlog 25), so Done and Checked say it before the dialog opens.
+  const maySign = signing || row.actions.includes('done' as never) || (row.state === 'done_awaiting_check' && row.actions.includes('check' as never));
   useEffect(() => {
     setTraining(null);
     setTrained(false);
-    if (!signing || !st.training) return;
+    if (!maySign || !st.training) return;
     let live = true;
     void api<TrainingRead>('GET', `${base}/training`).then((t) => live && setTraining(t), () => live && setTraining({ skill: st.training!, link: 'down', ok: false }));
     return () => { live = false; };
-  }, [signing, st.training, base, askTraining]);
+  }, [maySign, signing, st.training, base, askTraining]);
   const trainingBlocked = !!st.training && (!training || (training.link === 'ok' ? !training.ok : !trained));
+  const untrained = st.training && training?.link === 'ok' && !training.ok ? training.message ?? null : null;
 
   useEffect(() => {
     let live = true;
@@ -285,6 +289,16 @@ export function StepScreen({ me, d, blocks, row, now, reload }: { me: Me; d: Bat
     if (n?.actions.includes('start')) { await post('start', {}, n.id); go(stepLink(d.batch.id, n.id)); }
   };
 
+  // What LEAD or MMS answered for a pick: facts nobody typed, one block with its source said once (20 Dec 2026).
+  const isFact = (f: BlockField) => { const src = row.source[f.name]; const e = by[f.name];
+    return !!f.pulled && row.values[f.name] !== undefined && !!src && src.from !== 'hand' && src.from !== 'lims' && e?.kind !== 'corrected'; };
+  const facts = fields.filter(isFact);
+  const factsView = (
+    <div key="facts" className="fl-field fl-facts">
+      <div className="lbl"><span>{[...new Set(facts.map((f) => sourceWords(row.source[f.name])))].join(' · ')}</span></div>
+      <dl>{facts.map((f) => <div key={f.name}><dt>{f.label}</dt><dd>{valueText(row.values[f.name], mdUnit)}</dd></div>)}</dl>
+    </div>
+  );
   const fieldView = (f: BlockField) => {
     const v = row.values[f.name];
     // Line clearance: the previous product and batch of the room or line, pulled from the batches that used it.
@@ -299,6 +313,8 @@ export function StepScreen({ me, d, blocks, row, now, reload }: { me: Me; d: Bat
       );
     }
     if (laterStage(f)) return null;
+    // Facts of a machine, room or label come with the pick or the scan; they are typed only where the machine or room was typed by hand.
+    if (f.pulled && v === undefined && !block.fields.some((x) => (x.kind === 'machine' || x.kind === 'room') && row.source[x.name]?.from === 'hand')) return null;
     const unit = shownUnit(f);
     const src = row.source[f.name];
     // Pulled through a link: shown, never typed over. Certificate values come only with an MMS lot. A pick from LIMS
@@ -320,7 +336,7 @@ export function StepScreen({ me, d, blocks, row, now, reload }: { me: Me; d: Bat
     const e = by[f.name];
     return (
       <div key={f.name} className="fl-field">
-        <div className="lbl"><span>{f.label}</span></div>
+        <div className="lbl"><span>{f.label}{f.cpp && <b className="cpp" title="Critical process parameter">CPP</b>}</span></div>
         <div className="recorded">
           <span>{valueText(v, mdUnit)}</span>
           {e && <span className="by">{e.personName ?? (e.payload.mmsPick ? 'MMS pick' : 'server')}, {plainClock(e.at)}</span>}
@@ -387,7 +403,7 @@ export function StepScreen({ me, d, blocks, row, now, reload }: { me: Me; d: Bat
               {mms && <MmsWeighings r={mms} unit={shownUnit(block.fields.find((f) => f.name === 'gross') ?? block.fields[0]!)} can={can('record')} busy={busy}
                 refused={takeRefused} onAgain={() => { setTakeRefused(null); setReadMms((n) => n + 1); }}
                 onTake={() => void run(async () => { setTakeRefused(null); try { await recordValues({ dispense: 'mms' }); } catch (e) { setTakeRefused(plainError(e)); } })} />}
-              {fields.map(fieldView)}
+              {fields.map((f) => (facts.length > 1 && isFact(f) ? (f === facts[0] ? factsView : null) : fieldView(f)))}
               {lotsRecorded}
               {short && can('record') && <TopUp short={short} lots={lots} unit={shownUnit(block.fields.find((f) => f.name === 'issued')!)} busy={busy} onTopUp={topUp} onCancel={() => setShort(null)} />}
             </section>
@@ -429,8 +445,8 @@ export function StepScreen({ me, d, blocks, row, now, reload }: { me: Me; d: Bat
           <button className="big" disabled={busy} onClick={() => void run(async () => { await post('start', {}, row.anotherRoom); go(stepLink(d.batch.id, row.anotherRoom!)); })}>Clear another room</button>
         </>)}
         {can('done') && (<>
-          <p className="why">{row.problems.length ? row.problems.map(words).join(' ') : repeatUntil && stopFailed ? `${block.calcs.find((c) => c.name === stop)?.label} has not passed: sign this round, then repeat.` : row.needsResign ? 'Check the values and results, then sign again.' : 'Sign when every value is recorded.'}</p>
-          <button className="big primary" disabled={busy || row.problems.length > 0} onClick={() => setDialog({ kind: repeatUntil && stopFailed ? 'repeat' : 'done' })}>
+          <p className="why">{untrained ?? (row.problems.length ? stillMissing(row.problems.map(words)) : repeatUntil && stopFailed ? `${block.calcs.find((c) => c.name === stop)?.label} has not passed: sign this round, then repeat.` : row.needsResign ? 'Check the values and results, then sign again.' : 'Sign when every value is recorded.')}</p>
+          <button className="big primary" disabled={busy || row.problems.length > 0 || !!untrained} onClick={() => setDialog({ kind: repeatUntil && stopFailed ? 'repeat' : 'done' })}>
             {repeatUntil && stopFailed ? (st.everyMinutes ? 'Done: next check later' : `Done, repeat (round ${row.key.round + 1})`) : row.needsResign ? 'Sign again: done' : 'Done'}
           </button>
         </>)}

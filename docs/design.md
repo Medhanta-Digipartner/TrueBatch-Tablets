@@ -388,3 +388,18 @@ and QA. An unanswered warning blocks "Send for review" like a refusal. The list,
 - Tests per rule and per template, and a few browser journeys.
 - No Batchwright machinery: no control register, mutation testing, golden batches, API contract package, CLI, sandbox,
   continuity or markets.
+## Controls at the line and attached reports (client review, 19 Dec 2026)
+
+- *Line clearance* (`line-clearance` version 2) is a checklist of 12 points. The room's status, its last cleaning and who
+  accepted it come from the Logbook (`equipment_status_v1`, `entry_v1`); the room's temperature, humidity and pressure
+  difference come from its air handling unit's hourly readings in the Historian (`tag_hourly_v1`), when the master names
+  the unit. Pulled facts are never typed while the link answers.
+- *Codes at the line* (`shared/engine/scan.ts`, `server/scan.ts`): the batch label and area codes are printed from the
+  batch (`/api/batches/:id/labels/pdf`), the container codes by MMS on its dispensed label. `batch-at-line` and
+  `material-at-line` refuse another batch, product, area, material, lot or container, and want every dispensed container.
+- *Critical parameters*: a field or calculation marked `cpp` is shown as CPP on screen and listed in the record's CPP
+  summary. New block versions: vehicle, dissolve, ph-adjust (acid and alkali), make-up, filter-test, filtration; new
+  blocks: machine-acceptance, recipe-select, sensor-challenge (`shared/blocks/control.ts`). A recorded batch keeps its versions.
+- *Reports attached* (`server/annexes.ts`): dispensing (MMS), cleaning and calibration (Logbook), QC reports and EM
+  samples (QLIMS), HVAC and machine data (Historian), read live when the copy is made and printed as linked annexes of the
+  record; each also opens as a PDF of its own. A product that does not answer is named in red, the record still opens.

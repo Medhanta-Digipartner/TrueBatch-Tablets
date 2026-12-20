@@ -10,7 +10,7 @@ import { PACKING } from '../packing/product.js';
 const base = { MASTER_DATA_DATABASE_URL: 'postgres://u@h/md', OIDC_ISSUER: 'https://id.example.test', OIDC_CLIENT_SECRET: 's',
   OIDC_REDIRECT_URI: 'https://tb.example.test/cb' };
 const PLATFORM: Record<string, string> = { deviations: 'DEVIATIONS_DATABASE_URL', qms: 'QMS_DATABASE_URL', logbook: 'LOGBOOK_DATABASE_URL',
-  mms: 'MMS_DATABASE_URL', recruitment: 'RECRUITMENT_DATABASE_URL', lims: 'LIMS_DATABASE_URL', operations: 'OPS_DATABASE_URL',
+  mms: 'MMS_DATABASE_URL', recruitment: 'RECRUITMENT_DATABASE_URL', lims: 'LIMS_DATABASE_URL', operations: 'OPS_DATABASE_URL', historian: 'HISTORIAN_DATABASE_URL',
   truebatch: 'TRUEBATCH_DATABASE_URL' };
 
 describe('link URLs under the platform env names', () => {
